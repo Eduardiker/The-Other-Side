@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Local runtime cache
+.cache/
+*.db
+*.sqlite3
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

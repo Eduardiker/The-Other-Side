@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Other Side — Diagnóstico de Red en Campo</title>
+  <meta name="description" content="Herramienta multiplataforma para técnicos de infraestructuras: detección LLDP/CDP, consulta MAC/OUI, diagnóstico físico de cable TDR, latencia/MTR y saltos L2 entre switches por SNMP." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231d4ed8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='14' rx='2'/%3E%3Cpath d='M8 4v4M11 4v4M13 4v4M16 4v4M12 18v3M9 21h6'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra superior fija -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="14" rx="2"></rect>
+            <path d="M8 4v4M11 4v4M13 4v4M16 4v4"></path>
+            <path d="M12 18v3"></path>
+            <path d="M9 21h6"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">The Other Side</span>
+          <span class="brand-sub" id="sys-meta">Cargando entorno...</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="nic-picker" for="global-nic-select">
+          <span class="nic-picker-label">Interfaz activa</span>
+          <select id="global-nic-select" aria-label="Seleccionar interfaz de red"></select>
+        </label>
+
+        <span id="admin-badge" class="status-chip status-neutral" title="Estado de privilegios del proceso">Estándar</span>
+
+        <button id="btn-refresh-overview" class="btn btn-secondary btn-sm" type="button" title="Recargar interfaces y contadores">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span>Actualizar</span>
+        </button>
+
+        <button id="btn-export-report" class="btn btn-secondary btn-sm" type="button" title="Exportar informe técnico en Markdown">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Informe .md</span>
+        </button>
+
+        <button id="btn-theme-toggle" class="btn btn-ghost btn-icon" type="button" aria-label="Cambiar tema claro u oscuro" title="Cambiar tema">
+          <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <svg id="theme-icon-moon" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Navegación lateral -->
+      <nav class="sidebar" aria-label="Módulos de diagnóstico">
+        <div class="nav-group-title">Diagnóstico en campo</div>
+        <button class="nav-item active" data-tab="cable" id="nav-cable" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18"/></svg>
+          <span>Enlace y Cable TDR</span>
+        </button>
+        <button class="nav-item" data-tab="lldp" id="nav-lldp" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="10" rx="2"/><circle cx="7" cy="12" r="1"/><circle cx="11" cy="12" r="1"/><line x1="15" y1="12" x2="18" y2="12"/></svg>
+          <span>Al Otro Lado (LLDP/CDP)</span>
+        </button>
+        <button class="nav-item" data-tab="mac-arp" id="nav-mac-arp" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>MAC / OUI y Red ARP</span>
+        </button>
+        <button class="nav-item" data-tab="latency" id="nav-latency" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Tiempos y Saltos (MTR)</span>
+        </button>
+        <button class="nav-item" data-tab="snmp" id="nav-snmp" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M6 9v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><line x1="12" y1="14" x2="12" y2="15"/></svg>
+          <span>Saltos L2 Switches (SNMP)</span>
+        </button>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-stat">
+            <span class="sidebar-stat-label">Base OUI local</span>
+            <span class="sidebar-stat-val mono" id="oui-count-indicator">—</span>
+          </div>
+          <div class="sidebar-stat">
+            <span class="sidebar-stat-label">Gateway detectado</span>
+            <span class="sidebar-stat-val mono" id="sidebar-gateway">—</span>
+          </div>
+        </div>
+      </nav>
+
+      <!-- Área principal -->
+      <main class="main-content">
+        <!-- ===================== TAB 1: ENLACE Y CABLE TDR ===================== -->
+        <section class="tab-panel active" id="tab-cable" aria-labelledby="heading-cable">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-cable">Enlace físico y diagnóstico de cable</h1>
+              <p class="page-subtitle">Comprueba estado de portadora, velocidad negociada, dúplex, errores de trama y continuidad de los 4 pares RJ-45 (TDR).</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-run-cable-test" class="btn btn-primary" type="button">
+                <span>Ejecutar Test de Cable (TDR)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Banda de métricas de la NIC seleccionada -->
+          <div class="metrics-strip" id="nic-metrics-strip">
+            <div class="metric-cell">
+              <span class="metric-label">Estado físico</span>
+              <strong class="metric-value" id="nic-stat-link">—</strong>
+              <span class="metric-sub" id="nic-stat-name">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Velocidad / Dúplex</span>
+              <strong class="metric-value mono" id="nic-stat-speed">—</strong>
+              <span class="metric-sub" id="nic-stat-mtu">MTU —</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Dirección IPv4 / Gateway</span>
+              <strong class="metric-value mono" id="nic-stat-ip">—</strong>
+              <span class="metric-sub mono" id="nic-stat-gw">GW —</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">MAC local</span>
+              <strong class="metric-value mono" id="nic-stat-mac">—</strong>
+              <span class="metric-sub" id="nic-stat-vendor">—</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Errores RX / TX</span>
+              <strong class="metric-value mono" id="nic-stat-errors">0 / 0</strong>
+              <span class="metric-sub" id="nic-stat-drops">Descartes: 0 / 0</span>
+            </div>
+          </div>
+
+          <!-- Diagnóstico de pares RJ-45 -->
+          <div class="grid-two-col">
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Mapa de pares trenzados RJ-45 (T568B)</h2>
+                  <p class="panel-desc" id="cable-tdr-subtitle">Lanza el test TDR o consulta el estado heurístico de los 4 pares.</p>
+                </div>
+                <span id="cable-overall-badge" class="status-chip status-neutral">Sin probar</span>
+              </div>
+              <div id="cable-wiremap-container" class="wiremap-box"></div>
+              <div id="cable-tdr-notice" class="callout callout-info hidden"></div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Hallazgos y diagnóstico físico</h2>
+                  <p class="panel-desc">Interpretación automática de anomalías de cableado y autonegociación.</p>
+                </div>
+              </div>
+              <ul id="cable-findings-list" class="findings-list">
+                <li class="finding-item">Selecciona una interfaz física y pulsa <strong>Ejecutar Test de Cable (TDR)</strong> para analizar continuidad y errores del driver.</li>
+              </ul>
+              <details id="cable-raw-details" class="raw-details hidden">
+                <summary>Ver salida técnica sin procesar (ethtool / PowerShell)</summary>
+                <pre id="cable-raw-output" class="code-block"></pre>
+              </details>
+            </article>
+          </div>
+
+          <!-- Tabla resumen de todas las interfaces del equipo -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Todas las tarjetas de red del equipo</h2>
+                <p class="panel-desc">Haz clic en cualquier interfaz para activarla en toda la herramienta.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="interfaces-table">
+                <thead>
+                  <tr>
+                    <th>Interfaz</th>
+                    <th>Estado</th>
+                    <th>Velocidad</th>
+                    <th>Dúplex</th>
+                    <th>IPv4</th>
+                    <th>MAC</th>
+                    <th>Errores RX/TX</th>
+                    <th>Salud</th>
+                  </tr>
+                </thead>
+                <tbody id="interfaces-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- ===================== TAB 2: LLDP / CDP ===================== -->
+        <section class="tab-panel" id="tab-lldp" aria-labelledby="heading-lldp">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-lldp">¿Qué hay al otro lado del cable? (LLDP / CDP)</h1>
+              <p class="page-subtitle">Escucha pasiva en capa 2 para identificar el switch, número de puerto, VLAN nativa, PoE e IP de gestión sin enviar tráfico intrusivo.</p>
+            </div>
+          </div>
+
+          <article class="panel">
+            <div class="control-bar">
+              <div class="field">
+                <label for="lldp-duration">Ventana de escucha</label>
+                <select id="lldp-duration">
+                  <option value="10">10 segundos (rápido)</option>
+                  <option value="20" selected>20 segundos (recomendado)</option>
+                  <option value="35">35 segundos (intervalo LLDP estándar)</option>
+                  <option value="62">62 segundos (intervalo CDP completo)</option>
+                </select>
+              </div>
+              <button id="btn-listen-lldp" class="btn btn-primary" type="button">
+                <span>Escuchar tramas LLDP / CDP</span>
+              </button>
+              <div id="lldp-progress-wrap" class="progress-inline hidden">
+                <div class="progress-bar"><div class="progress-fill" id="lldp-progress-fill"></div></div>
+                <span class="mono" id="lldp-countdown">0s</span>
+              </div>
+            </div>
+
+            <div id="lldp-warnings" class="stack-sm"></div>
+            <div id="lldp-results" class="neighbor-grid">
+              <div class="empty-state">
+                <p>Pulsa <strong>Escuchar tramas LLDP / CDP</strong> para capturar el anuncio del switch o punto de acceso conectado al extremo opuesto del cable.</p>
+                <p class="muted">En switches Cisco/Aruba/HPE/Ubiquiti el primer anuncio suele llegar en menos de 30 segundos.</p>
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- ===================== TAB 3: MAC / OUI & ARP ===================== -->
+        <section class="tab-panel" id="tab-mac-arp" aria-labelledby="heading-mac">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-mac">Identificador MAC / OUI y vecinos ARP</h1>
+              <p class="page-subtitle">Consulta fabricantes por MAC (caché local + APIs en internet) y descubre todos los equipos activos en tu segmento Ethernet.</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-sync-ieee" class="btn btn-secondary" type="button" title="Descargar la tabla completa de fabricantes del IEEE para uso sin conexión">
+                <span>Descargar base IEEE offline</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="grid-two-col">
+            <!-- Buscador individual o por lotes de MACs -->
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Consulta rápida de MAC (individual o lote)</h2>
+                  <p class="panel-desc">Acepta formatos <code class="mono">AA:BB:CC:DD:EE:FF</code>, <code class="mono">aaaa.bbbb.cccc</code> o texto pegado de un switch.</p>
+                </div>
+              </div>
+              <form id="mac-lookup-form" class="stack-md">
+                <div class="field">
+                  <label for="mac-input">MACs a identificar</label>
+                  <textarea id="mac-input" rows="3" class="mono" placeholder="Ej: 00:1A:1E:44:21:0A&#10;o pega varias líneas con direcciones MAC..."></textarea>
+                </div>
+                <div class="inline-row">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="mac-online-toggle" checked />
+                    <span>Consultar en internet si no está en caché local</span>
+                  </label>
+                  <button id="btn-mac-lookup" class="btn btn-primary" type="submit">Identificar MAC</button>
+                </div>
+              </form>
+              <div id="mac-lookup-results" class="stack-sm mt-md"></div>
+            </article>
+
+            <!-- Guía de interpretación MAC -->
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Estado de la base OUI y notas rápidas</h2>
+                  <p class="panel-desc">Funciona incluso en salas técnicas sin acceso a internet.</p>
+                </div>
+              </div>
+              <div class="info-list">
+                <div class="info-row">
+                  <span>Prefijos integrados de fábrica</span>
+                  <strong class="mono" id="oui-builtin-stat">—</strong>
+                </div>
+                <div class="info-row">
+                  <span>Prefijos en caché SQLite local</span>
+                  <strong class="mono" id="oui-cached-stat">—</strong>
+                </div>
+                <div class="info-row">
+                  <span>Detección de MAC aleatoria (LAA)</span>
+                  <strong class="status-chip status-ok">Activa</strong>
+                </div>
+                <div class="info-row">
+                  <span>Protocolos L2 (LLDP, CDP, STP, VRRP, HSRP)</span>
+                  <strong class="status-chip status-ok">Activa</strong>
+                </div>
+              </div>
+              <div id="ieee-sync-status" class="callout callout-info mt-md hidden"></div>
+            </article>
+          </div>
+
+          <!-- Tabla ARP y barrido de subred -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Equipos detectados en la red local (ARP)</h2>
+                <p class="panel-desc" id="arp-meta-desc">Lee la tabla ARP del sistema o lanza un barrido activo en la subred de la interfaz seleccionada.</p>
+              </div>
+              <div class="header-actions">
+                <input type="search" id="arp-filter-input" class="input-sm" placeholder="Filtrar por IP, MAC o fabricante..." aria-label="Filtrar tabla ARP" />
+                <button id="btn-arp-passive" class="btn btn-secondary btn-sm" type="button">Leer tabla ARP</button>
+                <button id="btn-arp-active" class="btn btn-primary btn-sm" type="button">Escanear subred</button>
+              </div>
+            </div>
+            <div id="arp-warnings" class="stack-sm"></div>
+            <div class="table-wrap">
+              <table class="data-table" id="arp-table">
+                <thead>
+                  <tr>
+                    <th>IP</th>
+                    <th>Dirección MAC</th>
+                    <th>Fabricante</th>
+                    <th>Fuente</th>
+                    <th>Interfaz</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="arp-tbody">
+                  <tr><td colspan="7" class="empty-cell">Pulsa «Leer tabla ARP» o «Escanear subred» para descubrir equipos conectados.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- ===================== TAB 4: TIEMPOS Y MTR ===================== -->
+        <section class="tab-panel" id="tab-latency" aria-labelledby="heading-latency">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-latency">Tiempos, jitter y saltos de red (MTR)</h1>
+              <p class="page-subtitle">Mide latencia en vivo, variación (jitter), pérdida de paquetes y el camino salto a salto con identificación de gateway.</p>
+            </div>
+          </div>
+
+          <!-- Ping continuo con gráfica Canvas -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Monitor continuo de latencia y jitter</h2>
+                <p class="panel-desc" id="ping-resolved-label">Selecciona un destino o tu puerta de enlace para monitorizar estabilidad en tiempo real.</p>
+              </div>
+              <div class="quick-chips" id="ping-quick-targets">
+                <button type="button" class="chip-btn" data-target="1.1.1.1">1.1.1.1</button>
+                <button type="button" class="chip-btn" data-target="8.8.8.8">8.8.8.8</button>
+              </div>
+            </div>
+
+            <div class="control-bar">
+              <div class="field field-grow">
+                <label for="ping-target-input">IP o dominio destino</label>
+                <input id="ping-target-input" type="text" class="mono" value="1.1.1.1" placeholder="Ej: 192.168.1.1 o 8.8.8.8" />
+              </div>
+              <div class="field">
+                <label for="ping-interval-select">Intervalo</label>
+                <select id="ping-interval-select">
+                  <option value="0.5">0.5 s</option>
+                  <option value="1.0" selected>1.0 s</option>
+                  <option value="2.0">2.0 s</option>
+                </select>
+              </div>
+              <button id="btn-ping-toggle" class="btn btn-primary" type="button">Iniciar monitor</button>
+            </div>
+
+            <div class="metrics-strip metrics-compact">
+              <div class="metric-cell">
+                <span class="metric-label">Último RTT</span>
+                <strong class="metric-value mono" id="ping-last">—</strong>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">Media</span>
+                <strong class="metric-value mono" id="ping-avg">—</strong>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">Mín / Máx</span>
+                <strong class="metric-value mono" id="ping-minmax">—</strong>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">Jitter</span>
+                <strong class="metric-value mono" id="ping-jitter">—</strong>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">Pérdida</span>
+                <strong class="metric-value mono" id="ping-loss">0%</strong>
+              </div>
+            </div>
+
+            <div class="chart-box">
+              <canvas id="ping-chart" height="210" aria-label="Gráfica de latencia en tiempo real"></canvas>
+            </div>
+          </article>
+
+          <!-- Traceroute / MTR -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Traza de saltos (Traceroute / MTR)</h2>
+                <p class="panel-desc">Cuenta cuántos saltos hay hasta el destino, tiempos por salto, pérdida y MAC del primer salto local.</p>
+              </div>
+            </div>
+
+            <div class="control-bar">
+              <div class="field field-grow">
+                <label for="mtr-target-input">Destino del trazado</label>
+                <input id="mtr-target-input" type="text" class="mono" value="1.1.1.1" placeholder="Ej: 10.0.0.1 o google.com" />
+              </div>
+              <div class="field">
+                <label for="mtr-max-hops">Saltos máx.</label>
+                <input id="mtr-max-hops" type="number" min="1" max="30" value="15" />
+              </div>
+              <div class="field">
+                <label for="mtr-probes">Sondas/salto</label>
+                <input id="mtr-probes" type="number" min="1" max="5" value="3" />
+              </div>
+              <button id="btn-run-mtr" class="btn btn-primary" type="button">Lanzar Traceroute</button>
+            </div>
+
+            <div id="mtr-warnings" class="stack-sm"></div>
+            <div id="mtr-diagram" class="topology-box hidden"></div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Salto</th>
+                    <th>IP</th>
+                    <th>Hostname / Fabricante (L2)</th>
+                    <th>Pérdida</th>
+                    <th>Último</th>
+                    <th>Media</th>
+                    <th>Mín / Máx</th>
+                    <th>Jitter</th>
+                  </tr>
+                </thead>
+                <tbody id="mtr-tbody">
+                  <tr><td colspan="8" class="empty-cell">Introduce una IP o dominio y pulsa «Lanzar Traceroute».</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- ===================== TAB 5: SALTOS L2 SNMP ===================== -->
+        <section class="tab-panel" id="tab-snmp" aria-labelledby="heading-snmp">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-snmp">Traza de saltos L2 entre switches (SNMP)</h1>
+              <p class="page-subtitle">Sigue una MAC o IP desde un switch inicial saltando automáticamente por tablas FDB (BRIDGE/Q-BRIDGE-MIB) y vecinos LLDP/CDP hasta encontrar el puerto exacto donde está pinchado el cable.</p>
+            </div>
+          </div>
+
+          <article class="panel">
+            <form id="snmp-trace-form" class="snmp-form-grid">
+              <div class="field">
+                <label for="snmp-seed-ip">IP del switch inicial</label>
+                <input id="snmp-seed-ip" type="text" class="mono" required placeholder="Ej: 10.10.0.1 (de LLDP/CDP)" />
+              </div>
+              <div class="field">
+                <label for="snmp-target">MAC o IP del equipo a localizar</label>
+                <input id="snmp-target" type="text" class="mono" required placeholder="Ej: AA:BB:CC:DD:EE:FF o 10.10.20.45" />
+              </div>
+              <div class="field">
+                <label for="snmp-community">Comunidad SNMPv2c</label>
+                <input id="snmp-community" type="text" class="mono" value="public" required />
+              </div>
+              <div class="field">
+                <label for="snmp-port">Puerto UDP</label>
+                <input id="snmp-port" type="number" min="1" max="65535" value="161" />
+              </div>
+              <div class="field">
+                <label for="snmp-max-hops">Saltos máx.</label>
+                <input id="snmp-max-hops" type="number" min="1" max="25" value="10" />
+              </div>
+              <div class="field field-align-end">
+                <button id="btn-snmp-trace" class="btn btn-primary" type="submit">Trazar saltos L2</button>
+              </div>
+            </form>
+
+            <div id="snmp-warnings" class="stack-sm mt-md"></div>
+            <div id="snmp-summary-banner" class="hidden mt-md"></div>
+            <div id="snmp-topology" class="topology-box hidden"></div>
+
+            <div class="table-wrap mt-md">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Switch</th>
+                    <th>IP gestión</th>
+                    <th>Puerto salida</th>
+                    <th>Velocidad</th>
+                    <th>VLAN</th>
+                    <th>Errores RX/TX</th>
+                    <th>Protocolo</th>
+                    <th>Siguiente equipo / Puerto</th>
+                  </tr>
+                </thead>
+                <tbody id="snmp-tbody">
+                  <tr><td colspan="9" class="empty-cell">Indica la IP de gestión del primer switch y la MAC/IP a localizar. Si ya escuchaste LLDP/CDP, puedes enviar el switch aquí con un clic.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Notificaciones toast -->
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

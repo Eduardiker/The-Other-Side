@@ -1,0 +1,71 @@
+# The Other Side
+
+Herramienta multiplataforma (**Windows y Linux**) de diagnóstico de red en campo para técnicos de infraestructuras, con panel web local en tiempo real.
+
+Permite responder en segundos a las preguntas habituales cuando te conectas a una roseta o patch panel:
+- **¿Qué hay al otro lado del cable?** — Escucha pasiva de tramas **LLDP** (IEEE 802.1AB) y **CDP** (Cisco) para identificar switch, puerto, VLAN nativa/voz, PoE, modelo e IP de gestión.
+- **¿De qué fabricante es esta MAC?** — Consulta híbrida de **MAC / OUI** con base integrada, caché SQLite persistente, consulta online automática (`maclookup.app` / `macvendors.com`), detección de MACs aleatorias (LAA) / protocolos L2 (STP, LLDP, VRRP, HSRP) y botón de descarga de la base completa oficial del IEEE para trabajar **100% offline** en salas técnicas sin internet.
+- **¿Hay algún cable cortado o degradado?** — Diagnóstico físico del enlace (estado, velocidad, dúplex, errores RX/TX/CRC), mapa visual de los 4 pares RJ-45 (T568B), detección heurística (ej. caída a 100 Mbps en NIC Gigabit por fallo en pares 4-5 / 7-8) y prueba **TDR por hardware** (`ethtool --cable-test` en Linux) con estimación de distancia al corte en metros.
+- **¿Cuántos saltos y qué tiempos tengo?** — Monitor continuo de **latencia, jitter y pérdida de paquetes** en vivo sobre WebSocket con gráfica en tiempo real, más **Traceroute / MTR** con MAC y fabricante del primer salto local.
+- **¿Por qué switches pasa y en qué puerto exacto está pinchado?** — Trazador automático de **saltos L2 entre switches por SNMPv2c** (cliente ASN.1/BER propio en Python) consultando tablas MAC (`Q-BRIDGE-MIB` / `BRIDGE-MIB`) y vecinos (`LLDP-MIB` / `CISCO-CDP-MIB`), mostrando el diagrama de saltos y errores de cada puerto.
+- **Informes listos para ticket** — Exportación en un clic del diagnóstico completo en formato **Markdown (`.md`)**.
+
+---
+
+## Instalación y arranque rápido
+
+### Requisitos
+- **Python 3.10 o superior**
+- En **Linux** (recomendado para TDR físico y LLDP/CDP):
+  ```bash
+  sudo apt install ethtool
+  ```
+- En **Windows** (recomendado para captura pasiva LLDP/CDP y ARP L2):
+  - Instalar [Npcap](https://npcap.com/) (con la opción *WinPcap API-compatible Mode* marcada).
+
+### Ejecutar en Linux / macOS
+```bash
+chmod +x run.sh
+./run.sh
+```
+> Para capturar tramas pasivas LLDP/CDP y ejecutar pruebas TDR de cable cortado con `ethtool`, ejecuta con privilegios:
+> ```bash
+> sudo ./run.sh
+> ```
+
+### Ejecutar en Windows
+Haz doble clic o abre una consola (como **Administrador** si quieres captura LLDP/CDP) y ejecuta:
+```bat
+run.bat
+```
+
+### Arranque manual con Python
+```bash
+python3 -m venv .venv
+source .venv/bin/activate   # En Windows: .venv\Scripts\activate
+pip install -e .
+python -m the_other_side --host 127.0.0.1 --port 8765
+```
+
+El panel se abrirá automáticamente en `http://127.0.0.1:8765`.
+
+---
+
+## Notas técnicas en campo
+
+1. **Test de cable cortado (TDR):**
+   - En **Linux**, si la tarjeta de red física (Intel `igb`/`e1000e`/`igc`, Realtek `r8169`, Marvell, etc.) y el kernel soportan PHY cable testing, `ethtool --cable-test` muestra por cada par (`1-2`, `3-6`, `4-5`, `7-8`) si está `OK`, `Open Circuit` (cortado) o en cortocircuito junto con la distancia aproximada al fallo en metros.
+   - En **Windows** o en adaptadores que no exponen TDR al SO, la herramienta analiza velocidad negociada, dúplex, contadores de error de trama y proporciona un diagnóstico heurístico inmediato.
+2. **Escucha LLDP / CDP:**
+   - Los switches envían anuncios LLDP cada ~30 segundos y CDP cada ~60 segundos. Si no aparece nada en 20s, selecciona la ventana de 35s o 62s.
+3. **Traza de saltos L2 por SNMP:**
+   - Desde la pestaña **LLDP/CDP**, cuando detectes el switch conectado a tu cable, pulsa **«Trazar L2 desde [IP] →»** para enviarlo directamente al trazador SNMP.
+   - Desde la tabla **ARP**, puedes pulsar **«Trazar L2»** en cualquier host descubierto para localizar en qué switch y puerto exacto está conectado.
+
+---
+
+## Ejecutar pruebas automatizadas
+
+```bash
+.venv/bin/pytest -v
+```
