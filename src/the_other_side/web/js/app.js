@@ -24,10 +24,13 @@ const state = {
   overview: null,
   selectedInterface: null,
   cableResult: null,
+  autotest: null,
   neighbors: [],
   arpEntries: [],
   traceroute: null,
   snmpTrace: null,
+  snmpPorts: null,
+  portScan: null,
   pingWs: null,
   pingChart: null,
 };
@@ -98,6 +101,7 @@ function initEventHandlers() {
   });
 
   document.getElementById("btn-export-report")?.addEventListener("click", handleExportReport);
+  document.getElementById("btn-run-autotest")?.addEventListener("click", handleRunAutoTest);
   document.getElementById("btn-run-cable-test")?.addEventListener("click", handleRunCableTest);
   document.getElementById("btn-listen-lldp")?.addEventListener("click", handleListenLldp);
   document.getElementById("mac-lookup-form")?.addEventListener("submit", handleMacLookup);
@@ -108,6 +112,16 @@ function initEventHandlers() {
   document.getElementById("btn-ping-toggle")?.addEventListener("click", togglePingMonitor);
   document.getElementById("btn-run-mtr")?.addEventListener("click", handleRunMtr);
   document.getElementById("snmp-trace-form")?.addEventListener("submit", handleSnmpTrace);
+  document.getElementById("btn-snmp-ports")?.addEventListener("click", handleSnmpPorts);
+  document.getElementById("snmp-ports-only-up")?.addEventListener("change", renderSnmpPortsTable);
+  document.getElementById("snmp-ports-only-errors")?.addEventListener("change", renderSnmpPortsTable);
+  document.getElementById("port-scan-form")?.addEventListener("submit", handlePortScan);
+  document.getElementById("ports-profile")?.addEventListener("change", (e) => {
+    const customInput = document.getElementById("ports-custom");
+    if (customInput) customInput.disabled = e.target.value !== "custom";
+  });
+  document.getElementById("dns-check-form")?.addEventListener("submit", handleDnsCheck);
+  document.getElementById("wol-form")?.addEventListener("submit", handleSendWol);
 
   document.getElementById("ping-quick-targets")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".chip-btn");
@@ -605,10 +619,12 @@ function renderArpTable() {
           <td class="mono">${escapeHtml(e.interface || "—")}</td>
           <td class="mono muted">${escapeHtml(e.state || "—")}</td>
           <td>
-            <div style="display:flex;gap:5px">
+            <div style="display:flex;gap:5px;flex-wrap:wrap">
               <button type="button" class="btn btn-ghost btn-xs" data-copy="${escapeHtml(e.mac)}">Copiar MAC</button>
               <button type="button" class="btn btn-ghost btn-xs" data-ping="${escapeHtml(e.ip)}">Ping</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-ports-ip="${escapeHtml(e.ip)}">Puertos</button>
               <button type="button" class="btn btn-ghost btn-xs" data-snmp-mac="${escapeHtml(e.mac)}">Trazar L2</button>
+              <button type="button" class="btn btn-ghost btn-xs" data-wol-mac="${escapeHtml(e.mac)}">WoL</button>
             </div>
           </td>
         </tr>
@@ -628,11 +644,25 @@ function renderArpTable() {
       startPingMonitor();
     })
   );
+  tbody.querySelectorAll("[data-ports-ip]").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.getElementById("ports-target").value = b.dataset.portsIp;
+      switchTab("tools");
+      showToast(`IP ${b.dataset.portsIp} lista en el escáner de puertos.`);
+    })
+  );
   tbody.querySelectorAll("[data-snmp-mac]").forEach((b) =>
     b.addEventListener("click", () => {
       document.getElementById("snmp-target").value = b.dataset.snmpMac;
       switchTab("snmp");
       showToast(`MAC ${b.dataset.snmpMac} lista en el trazador SNMP L2.`);
+    })
+  );
+  tbody.querySelectorAll("[data-wol-mac]").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.getElementById("wol-mac").value = b.dataset.wolMac;
+      switchTab("tools");
+      showToast(`MAC ${b.dataset.wolMac} cargada en Wake-on-LAN.`);
     })
   );
 }
@@ -861,6 +891,293 @@ async function handleSnmpTrace(e) {
 }
 
 // ---------------------------------------------------------------------------
+// Auto-Test 1-Clic (Capa 1 -> IP/DHCP -> Gateway -> DNS -> WAN)
+// ---------------------------------------------------------------------------
+
+async function handleRunAutoTest() {
+  const iface = state.selectedInterface;
+  if (!iface) {
+    showToast("Selecciona una interfaz primero.");
+    return;
+  }
+  const btn = document.getElementById("btn-run-autotest");
+  btn.disabled = true;
+  btn.textContent = "Ejecutando Auto-Test...";
+
+  try {
+    const res = await api.runAutoTest(iface);
+    state.autotest = res;
+
+    const panel = document.getElementById("autotest-panel");
+    panel.classList.remove("hidden");
+
+    const overallMap = {
+      pass: ["Punto de red OK", "status-ok"],
+      warn: ["OK con avisos", "status-warn"],
+      fail: ["Fallos detectados", "status-fault"],
+    };
+    const [oLabel, oCls] = overallMap[res.overall_status] || ["—", "status-neutral"];
+    const badge = document.getElementById("autotest-overall-badge");
+    badge.textContent = `${oLabel} · ${res.duration_ms} ms`;
+    badge.className = `status-chip ${oCls}`;
+
+    document.getElementById("autotest-meta").textContent = [
+      `Interfaz ${res.interface}`,
+      res.dhcp_server ? `DHCP ${res.dhcp_server}` : null,
+      res.public_ip ? `WAN ${res.public_ip}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    const grid = document.getElementById("autotest-steps-grid");
+    grid.innerHTML = (res.steps || [])
+      .map((s) => {
+        const cls = s.status === "pass" ? "is-pass" : s.status === "warn" ? "is-warn" : s.status === "fail" ? "is-fail" : "";
+        const chipCls = s.status === "pass" ? "status-ok" : s.status === "warn" ? "status-warn" : s.status === "fail" ? "status-fault" : "status-neutral";
+        const chipTxt = s.status === "pass" ? "OK" : s.status === "warn" ? "AVISO" : s.status === "fail" ? "FALLO" : "OMITIDO";
+        const msTxt = s.latency_ms != null ? `<span class="mono muted" style="font-size:11px">${s.latency_ms} ms</span>` : "";
+        return `
+          <div class="autotest-card ${cls}">
+            <div class="autotest-card-head">
+              <span class="autotest-card-title">${escapeHtml(s.name)}</span>
+              <span class="status-chip ${chipCls}">${chipTxt}</span>
+            </div>
+            <div class="autotest-card-summary">${escapeHtml(s.summary)}</div>
+            ${msTxt}
+          </div>
+        `;
+      })
+      .join("");
+
+    showToast(`Auto-Test completado (${oLabel}).`);
+  } catch (err) {
+    showToast(`Error en Auto-Test: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Auto-Test 1-Clic";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inspector completo de puertos de un switch por SNMP
+// ---------------------------------------------------------------------------
+
+async function handleSnmpPorts() {
+  const switchIp = (document.getElementById("snmp-seed-ip")?.value || "").trim();
+  const community = (document.getElementById("snmp-community")?.value || "public").trim();
+  const port = Number(document.getElementById("snmp-port")?.value || 161);
+
+  if (!switchIp) {
+    showToast("Introduce primero la IP del switch arriba.");
+    return;
+  }
+
+  const btn = document.getElementById("btn-snmp-ports");
+  btn.disabled = true;
+  btn.textContent = "Leyendo puertos...";
+
+  try {
+    const res = await api.inspectSwitchPorts({
+      switch_ip: switchIp,
+      community,
+      port,
+      timeout_sec: 2.0,
+    });
+    state.snmpPorts = res;
+    document.getElementById("snmp-ports-warnings").innerHTML = (res.warnings || [])
+      .map((w) => `<div class="callout callout-warn">${escapeHtml(w)}</div>`)
+      .join("");
+    document.getElementById("snmp-ports-meta").textContent = res.sys_name
+      ? `${res.sys_name} (${res.switch_ip}) · ${res.up_ports}/${res.total_ports} puertos UP · ${res.error_ports} con errores físicos`
+      : `Sin respuesta desde ${switchIp}`;
+    renderSnmpPortsTable();
+    showToast(`Leídos ${res.total_ports} puertos de ${res.sys_name || switchIp}.`);
+  } catch (err) {
+    showToast(`Error consultando puertos SNMP: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Consultar puertos del switch";
+  }
+}
+
+function renderSnmpPortsTable() {
+  const tbody = document.getElementById("snmp-ports-tbody");
+  if (!tbody) return;
+  const data = state.snmpPorts;
+  if (!data || !data.ports || data.ports.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Sin puertos cargados.</td></tr>';
+    return;
+  }
+
+  const onlyUp = document.getElementById("snmp-ports-only-up")?.checked;
+  const onlyErrors = document.getElementById("snmp-ports-only-errors")?.checked;
+
+  const list = data.ports.filter((p) => {
+    if (onlyUp && p.oper_status !== "up") return false;
+    if (onlyErrors && p.in_errors + p.out_errors === 0) return false;
+    return true;
+  });
+
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Ningún puerto coincide con los filtros activos.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list
+    .map((p) => {
+      const operBadge =
+        p.oper_status === "up"
+          ? '<span class="status-chip status-ok">UP</span>'
+          : '<span class="status-chip status-neutral">DOWN</span>';
+      const hasErr = p.in_errors + p.out_errors > 0;
+      const errHtml = hasErr
+        ? `<span class="status-chip status-fault">${p.in_errors} / ${p.out_errors}</span>`
+        : `<span class="mono muted">0 / 0</span>`;
+      const nbHtml = p.neighbor_name
+        ? `<strong>${escapeHtml(p.neighbor_name)}</strong> ${p.neighbor_port ? `<span class="mono muted">(${escapeHtml(p.neighbor_port)})</span>` : ""} <span class="muted">[${escapeHtml(p.neighbor_protocol || "L2")}]</span>`
+        : '<span class="muted">—</span>';
+      return `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(p.name)}</strong></td>
+          <td>${escapeHtml(p.alias || "—")}</td>
+          <td>${operBadge} <span class="muted" style="font-size:11.5px">${escapeHtml(p.admin_status || "")}</span></td>
+          <td class="mono">${p.speed_mbps ? escapeHtml(formatSpeed(p.speed_mbps)) : "—"}</td>
+          <td>${errHtml}</td>
+          <td>${nbHtml}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+// ---------------------------------------------------------------------------
+// Escáner de puertos TCP + Banners/TLS, DNS y Wake-on-LAN
+// ---------------------------------------------------------------------------
+
+async function handlePortScan(e) {
+  e.preventDefault();
+  const target = (document.getElementById("ports-target").value || "").trim();
+  const profile = document.getElementById("ports-profile").value || "infra";
+  const customPorts = document.getElementById("ports-custom").value || null;
+  const grabBanners = document.getElementById("ports-banners").checked;
+
+  const btn = document.getElementById("btn-scan-ports");
+  btn.disabled = true;
+  btn.textContent = "Escaneando puertos...";
+
+  try {
+    const res = await api.scanPorts({
+      target,
+      profile,
+      custom_ports: customPorts,
+      grab_banners: grabBanners,
+    });
+    state.portScan = res;
+
+    document.getElementById("ports-meta-desc").textContent =
+      `${res.open_ports.length} puertos abiertos de ${res.scanned_count} probados en ${res.resolved_ip || res.target}${res.hostname ? ` (${res.hostname})` : ""} · ${res.duration_ms} ms`;
+
+    document.getElementById("ports-warnings").innerHTML = (res.warnings || [])
+      .map((w) => `<div class="callout callout-warn">${escapeHtml(w)}</div>`)
+      .join("");
+
+    const tbody = document.getElementById("ports-tbody");
+    if (!res.open_ports || res.open_ports.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">No se encontraron puertos TCP abiertos en este perfil.</td></tr>';
+    } else {
+      tbody.innerHTML = res.open_ports
+        .map((p) => {
+          const details = [
+            p.http_title ? `<strong>${escapeHtml(p.http_title)}</strong>` : "",
+            p.banner ? `<span class="mono">${escapeHtml(p.banner)}</span>` : "",
+            p.tls_subject ? `<span class="muted">TLS: ${escapeHtml(p.tls_subject)}${p.tls_not_after ? ` (expira ${escapeHtml(p.tls_not_after)})` : ""}</span>` : "",
+          ]
+            .filter(Boolean)
+            .join("<br />");
+          return `
+            <tr>
+              <td class="mono"><strong>${p.port}</strong></td>
+              <td><span class="status-chip status-ok">${escapeHtml(p.service)}</span></td>
+              <td class="mono">${formatMs(p.rtt_ms)}</td>
+              <td>${details || '<span class="muted">—</span>'}</td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+    showToast(`Escaneo finalizado: ${res.open_ports.length} puerto(s) abierto(s).`);
+  } catch (err) {
+    showToast(`Error en escáner de puertos: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Escanear puertos";
+  }
+}
+
+async function handleDnsCheck(e) {
+  e.preventDefault();
+  const hostname = (document.getElementById("dns-hostname").value || "").trim();
+  const servers = (document.getElementById("dns-servers").value || "system, 1.1.1.1, 8.8.8.8")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const btn = document.getElementById("btn-dns-check");
+  btn.disabled = true;
+  btn.textContent = "Consultando...";
+
+  try {
+    const res = await api.checkDns(hostname, servers);
+    const tbody = document.getElementById("dns-tbody");
+    tbody.innerHTML = (res.probes || [])
+      .map((p) => {
+        const badge = p.success
+          ? '<span class="status-chip status-ok">OK</span>'
+          : '<span class="status-chip status-fault">Error</span>';
+        const val = p.success ? (p.records || []).join(", ") : p.error || "Sin respuesta";
+        return `
+          <tr>
+            <td class="mono"><strong>${escapeHtml(p.server)}</strong></td>
+            <td>${badge}</td>
+            <td class="mono">${formatMs(p.latency_ms)}</td>
+            <td class="mono">${escapeHtml(val)}</td>
+          </tr>
+        `;
+      })
+      .join("");
+    showToast(`Comprobación DNS para ${res.hostname} completada.`);
+  } catch (err) {
+    showToast(`Error en prueba DNS: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Probar DNS";
+  }
+}
+
+async function handleSendWol(e) {
+  e.preventDefault();
+  const mac = (document.getElementById("wol-mac").value || "").trim();
+  const broadcast = (document.getElementById("wol-broadcast").value || "255.255.255.255").trim();
+  const port = Number(document.getElementById("wol-port").value || 9);
+
+  const btn = document.getElementById("btn-send-wol");
+  const box = document.getElementById("wol-result");
+  btn.disabled = true;
+
+  try {
+    const res = await api.sendWol(mac, broadcast, port);
+    box.textContent = res.message;
+    box.className = `callout mt-md ${res.success ? "callout-ok" : "callout-fault"}`;
+    box.classList.remove("hidden");
+    showToast(res.success ? `Magic Packet enviado a ${res.mac}.` : res.message);
+  } catch (err) {
+    showToast(`Error Wake-on-LAN: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Exportar informe Markdown
 // ---------------------------------------------------------------------------
 
@@ -871,10 +1188,12 @@ async function handleExportReport() {
       os_name: state.overview?.os_name || "N/D",
       interface: state.selectedInterface || "N/D",
       cable: state.cableResult,
+      autotest: state.autotest,
       neighbors: state.neighbors,
       arp_entries: state.arpEntries,
       traceroute: state.traceroute,
       snmp_trace: state.snmpTrace,
+      port_scan: state.portScan,
     };
     const md = await api.exportMarkdownReport(payload);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");

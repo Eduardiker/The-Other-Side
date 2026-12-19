@@ -3,11 +3,13 @@
 Herramienta multiplataforma (**Windows y Linux**) de diagnóstico de red en campo para técnicos de infraestructuras, con panel web local en tiempo real.
 
 Permite responder en segundos a las preguntas habituales cuando te conectas a una roseta o patch panel:
+- **Auto-Test 1-Clic del Punto de Red (estilo LinkRunner)** — Comprueba de golpe Capa 1 (enlace/cable), IP/servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida WAN/IP pública en una tarjeta de estado `OK / AVISO / FALLO`.
 - **¿Qué hay al otro lado del cable?** — Escucha pasiva de tramas **LLDP** (IEEE 802.1AB) y **CDP** (Cisco) para identificar switch, puerto, VLAN nativa/voz, PoE, modelo e IP de gestión.
 - **¿De qué fabricante es esta MAC?** — Consulta híbrida de **MAC / OUI** con base integrada, caché SQLite persistente, consulta online automática (`maclookup.app` / `macvendors.com`), detección de MACs aleatorias (LAA) / protocolos L2 (STP, LLDP, VRRP, HSRP) y botón de descarga de la base completa oficial del IEEE para trabajar **100% offline** en salas técnicas sin internet.
 - **¿Hay algún cable cortado o degradado?** — Diagnóstico físico del enlace (estado, velocidad, dúplex, errores RX/TX/CRC), mapa visual de los 4 pares RJ-45 (T568B), detección heurística (ej. caída a 100 Mbps en NIC Gigabit por fallo en pares 4-5 / 7-8) y prueba **TDR por hardware** (`ethtool --cable-test` en Linux) con estimación de distancia al corte en metros.
 - **¿Cuántos saltos y qué tiempos tengo?** — Monitor continuo de **latencia, jitter y pérdida de paquetes** en vivo sobre WebSocket con gráfica en tiempo real, más **Traceroute / MTR** con MAC y fabricante del primer salto local.
-- **¿Por qué switches pasa y en qué puerto exacto está pinchado?** — Trazador automático de **saltos L2 entre switches por SNMPv2c** (cliente ASN.1/BER propio en Python) consultando tablas MAC (`Q-BRIDGE-MIB` / `BRIDGE-MIB`) y vecinos (`LLDP-MIB` / `CISCO-CDP-MIB`), mostrando el diagrama de saltos y errores de cada puerto.
+- **¿Por qué switches pasa y cómo están sus puertos?** — Trazador automático de **saltos L2 entre switches por SNMPv2c** (cliente ASN.1/BER propio en Python) consultando `Q-BRIDGE-MIB`/`BRIDGE-MIB` y `LLDP-MIB`/`CISCO-CDP-MIB`, más un **Inspector completo de puertos de switch** (`ifAlias`, estado Admin/Oper, velocidad, errores físicos RX/TX y vecinos LLDP/CDP).
+- **Puertos TCP, Banners/TLS, DNS y Wake-on-LAN** — Escáner rápido de puertos de infraestructura con captura de banners SSH/HTTP y certificados TLS, comparador de latencia DNS multi-servidor y envío de *Magic Packets* Wake-on-LAN por MAC.
 - **Informes listos para ticket** — Exportación en un clic del diagnóstico completo en formato **Markdown (`.md`)**.
 
 ---

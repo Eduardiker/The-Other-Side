@@ -77,7 +77,11 @@
         </button>
         <button class="nav-item" data-tab="snmp" id="nav-snmp" type="button">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><path d="M6 9v3a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9"/><line x1="12" y1="14" x2="12" y2="15"/></svg>
-          <span>Saltos L2 Switches (SNMP)</span>
+          <span>Switches y Saltos (SNMP)</span>
+        </button>
+        <button class="nav-item" data-tab="tools" id="nav-tools" type="button">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+          <span>Puertos, DNS y WoL</span>
         </button>
 
         <div class="sidebar-footer">
@@ -102,11 +106,26 @@
               <p class="page-subtitle">Comprueba estado de portadora, velocidad negociada, dúplex, errores de trama y continuidad de los 4 pares RJ-45 (TDR).</p>
             </div>
             <div class="header-actions">
+              <button id="btn-run-autotest" class="btn btn-secondary" type="button" title="Diagnóstico completo de punto de red: Enlace, DHCP, Gateway, DNS y WAN">
+                <span>Auto-Test 1-Clic</span>
+              </button>
               <button id="btn-run-cable-test" class="btn btn-primary" type="button">
                 <span>Ejecutar Test de Cable (TDR)</span>
               </button>
             </div>
           </div>
+
+          <!-- Resultado Auto-Test 1-Clic (estilo Fluke LinkRunner) -->
+          <article class="panel hidden" id="autotest-panel">
+            <div class="panel-head">
+              <div>
+                <h2>Auto-Test integral del punto de red</h2>
+                <p class="panel-desc" id="autotest-meta">Capa 1 → IP/DHCP → Gateway → DNS → Salida WAN</p>
+              </div>
+              <span id="autotest-overall-badge" class="status-chip status-neutral">—</span>
+            </div>
+            <div id="autotest-steps-grid" class="autotest-grid"></div>
+          </article>
 
           <!-- Banda de métricas de la NIC seleccionada -->
           <div class="metrics-strip" id="nic-metrics-strip">
@@ -516,6 +535,181 @@
               </table>
             </div>
           </article>
+
+          <!-- Inspector completo de puertos de un switch por SNMP -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Inspector de puertos del switch (SNMP)</h2>
+                <p class="panel-desc" id="snmp-ports-meta">Consulta el estado, alias, velocidad, errores físicos RX/TX y vecinos LLDP/CDP de todos los puertos de un switch.</p>
+              </div>
+              <div class="header-actions">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="snmp-ports-only-up" />
+                  <span>Solo UP</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="snmp-ports-only-errors" />
+                  <span>Solo con errores</span>
+                </label>
+                <button id="btn-snmp-ports" class="btn btn-secondary btn-sm" type="button">Consultar puertos del switch</button>
+              </div>
+            </div>
+            <div id="snmp-ports-warnings" class="stack-sm"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Puerto</th>
+                    <th>Descripción (ifAlias)</th>
+                    <th>Admin / Oper</th>
+                    <th>Velocidad</th>
+                    <th>Errores RX / TX</th>
+                    <th>Vecino LLDP / CDP</th>
+                  </tr>
+                </thead>
+                <tbody id="snmp-ports-tbody">
+                  <tr><td colspan="6" class="empty-cell">Usa la IP de switch y comunidad superiores y pulsa «Consultar puertos del switch».</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- ===================== TAB 6: PUERTOS, DNS Y WOL ===================== -->
+        <section class="tab-panel" id="tab-tools" aria-labelledby="heading-tools">
+          <div class="page-header">
+            <div>
+              <h1 id="heading-tools">Servicios TCP, DNS y Wake-on-LAN</h1>
+              <p class="page-subtitle">Identifica qué servicios responden en un equipo (SSH, HTTP/HTTPS con título y certificado TLS, cámaras, impresoras, Winbox), compara tiempos DNS y despierta equipos por MAC.</p>
+            </div>
+          </div>
+
+          <!-- Escáner de puertos TCP + Banners & TLS -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Escáner de puertos TCP, banners y certificados TLS</h2>
+                <p class="panel-desc" id="ports-meta-desc">Escanea puertos de infraestructura o rangos personalizados en paralelo.</p>
+              </div>
+            </div>
+            <form id="port-scan-form" class="snmp-form-grid">
+              <div class="field">
+                <label for="ports-target">IP o hostname destino</label>
+                <input id="ports-target" type="text" class="mono" required placeholder="Ej: 192.168.1.1 o 10.0.0.50" />
+              </div>
+              <div class="field">
+                <label for="ports-profile">Perfil de escaneo</label>
+                <select id="ports-profile">
+                  <option value="infra" selected>Infraestructura / Red (17 puertos)</option>
+                  <option value="common">Servicios comunes (30 puertos)</option>
+                  <option value="custom">Puertos personalizados</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ports-custom">Puertos personalizados</label>
+                <input id="ports-custom" type="text" class="mono" placeholder="Ej: 22,80,443,8000-8010" disabled />
+              </div>
+              <div class="field">
+                <label class="checkbox-label" style="margin-bottom:8px">
+                  <input type="checkbox" id="ports-banners" checked />
+                  <span>Capturar banners HTTP/SSH y TLS</span>
+                </label>
+              </div>
+              <div class="field"></div>
+              <div class="field field-align-end">
+                <button id="btn-scan-ports" class="btn btn-primary" type="submit">Escanear puertos</button>
+              </div>
+            </form>
+            <div id="ports-warnings" class="stack-sm mt-md"></div>
+            <div class="table-wrap mt-md">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Puerto</th>
+                    <th>Servicio</th>
+                    <th>RTT</th>
+                    <th>Banner / Título HTTP / Certificado TLS</th>
+                  </tr>
+                </thead>
+                <tbody id="ports-tbody">
+                  <tr><td colspan="4" class="empty-cell">Indica una IP o hostname y pulsa «Escanear puertos».</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <div class="grid-two-col">
+            <!-- Comparador DNS multi-servidor -->
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Comparador de latencia DNS</h2>
+                  <p class="panel-desc">Comprueba tiempos de respuesta entre el DNS del sistema y servidores específicos (ej. tu DC interno vs 1.1.1.1).</p>
+                </div>
+              </div>
+              <form id="dns-check-form" class="stack-md">
+                <div class="field">
+                  <label for="dns-hostname">Dominio a resolver</label>
+                  <input id="dns-hostname" type="text" class="mono" value="cloudflare.com" required />
+                </div>
+                <div class="field">
+                  <label for="dns-servers">Servidores DNS (separados por coma)</label>
+                  <input id="dns-servers" type="text" class="mono" value="system, 1.1.1.1, 8.8.8.8" required />
+                </div>
+                <div class="inline-row">
+                  <span class="muted" style="font-size:12px">Usa <code class="mono">system</code> para el resolver del SO.</span>
+                  <button id="btn-dns-check" class="btn btn-primary btn-sm" type="submit">Probar DNS</button>
+                </div>
+              </form>
+              <div class="table-wrap mt-md">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Servidor</th>
+                      <th>Estado</th>
+                      <th>Latencia</th>
+                      <th>Registros A</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dns-tbody">
+                    <tr><td colspan="4" class="empty-cell">Pulsa «Probar DNS» para comparar tiempos de resolución.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <!-- Wake-on-LAN -->
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Wake-on-LAN (Magic Packet)</h2>
+                  <p class="panel-desc">Envía una trama UDP Magic Packet (102 bytes) para encender un PC o servidor remoto por su MAC.</p>
+                </div>
+              </div>
+              <form id="wol-form" class="stack-md">
+                <div class="field">
+                  <label for="wol-mac">Dirección MAC del equipo</label>
+                  <input id="wol-mac" type="text" class="mono" placeholder="Ej: D8:9E:F3:11:22:33" required />
+                </div>
+                <div class="inline-row">
+                  <div class="field field-grow">
+                    <label for="wol-broadcast">IP de Broadcast</label>
+                    <input id="wol-broadcast" type="text" class="mono" value="255.255.255.255" />
+                  </div>
+                  <div class="field" style="width:100px">
+                    <label for="wol-port">Puerto UDP</label>
+                    <input id="wol-port" type="number" min="1" max="65535" value="9" />
+                  </div>
+                </div>
+                <div class="inline-row">
+                  <span class="muted" style="font-size:12px">También puedes lanzarlo directo desde la tabla ARP.</span>
+                  <button id="btn-send-wol" class="btn btn-primary btn-sm" type="submit">Enviar Magic Packet</button>
+                </div>
+              </form>
+              <div id="wol-result" class="callout mt-md hidden"></div>
+            </article>
+          </div>
         </section>
       </main>
     </div>

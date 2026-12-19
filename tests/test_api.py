@@ -42,3 +42,19 @@ def test_api_endpoints_smoke() -> None:
     )
     assert r_md.status_code == 200
     assert "# Informe de Diagnóstico de Red" in r_md.text
+
+    # Auto-Test 1-Clic
+    r_auto = client.post("/api/autotest", json={"interface": first_iface, "dns_test_domain": "localhost", "check_public_ip": False})
+    assert r_auto.status_code == 200
+    assert len(r_auto.json()["steps"]) == 5
+
+    # Wake-on-LAN (validación de MAC)
+    r_wol = client.post("/api/tools/wol", json={"mac": "invalid-mac"})
+    assert r_wol.status_code == 200
+    assert r_wol.json()["success"] is False
+
+    # Comprobación DNS local
+    r_dns = client.post("/api/dns/check", json={"hostname": "localhost", "servers": ["system"]})
+    assert r_dns.status_code == 200
+    assert len(r_dns.json()["probes"]) == 1
+

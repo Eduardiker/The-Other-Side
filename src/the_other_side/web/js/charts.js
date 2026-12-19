@@ -51,37 +51,37 @@ export function renderCableWiremap(container, pairs, linkDetected) {
 
       const lineMarkup = st.broken
         ? `
-          <line x1="126" y1="${y}" x2="255" y2="${y}" stroke="${st.stroke}" stroke-width="3" stroke-linecap="round" />
-          <line x1="305" y1="${y}" x2="434" y2="${y}" stroke="${st.stroke}" stroke-width="2" stroke-dasharray="5 5" opacity="0.55" />
-          <g transform="translate(280, ${y})">
+          <line x1="138" y1="${y}" x2="258" y2="${y}" stroke="${st.stroke}" stroke-width="3" stroke-linecap="round" />
+          <line x1="306" y1="${y}" x2="414" y2="${y}" stroke="${st.stroke}" stroke-width="2" stroke-dasharray="5 5" opacity="0.55" />
+          <g transform="translate(282, ${y})">
             <circle r="11" fill="var(--fault-bg)" stroke="var(--fault)" stroke-width="1.8" />
             <line x1="-4" y1="-4" x2="4" y2="4" stroke="var(--fault)" stroke-width="2" />
             <line x1="4" y1="-4" x2="-4" y2="4" stroke="var(--fault)" stroke-width="2" />
           </g>
         `
         : `
-          <line x1="126" y1="${y}" x2="434" y2="${y}" stroke="${st.stroke}" stroke-width="${p.status === "ok" ? 3 : 2}" stroke-dasharray="${p.status === "unknown" ? "4 4" : "none"}" stroke-linecap="round" />
+          <line x1="138" y1="${y}" x2="414" y2="${y}" stroke="${st.stroke}" stroke-width="${p.status === "ok" ? 3 : 2}" stroke-dasharray="${p.status === "unknown" ? "4 4" : "none"}" stroke-linecap="round" />
         `;
 
       return `
         <g>
-          <circle cx="116" cy="${y}" r="4.5" fill="${wireColor}" />
-          <text x="14" y="${y - 4}" fill="var(--ink-primary)" font-size="11.5" font-weight="600" font-family="var(--font-sans)">${escapeHtml(p.pair)}</text>
-          <text x="14" y="${y + 10}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-mono)">Pines ${escapeHtml(p.pins)}</text>
+          <circle cx="128" cy="${y}" r="4.5" fill="${wireColor}" />
+          <text x="6" y="${y - 4}" fill="var(--ink-primary)" font-size="11.5" font-weight="600" font-family="var(--font-sans)">${escapeHtml(p.pair)}</text>
+          <text x="6" y="${y + 10}" fill="var(--ink-muted)" font-size="10.5" font-family="var(--font-mono)">Pines ${escapeHtml(p.pins)}</text>
           ${lineMarkup}
-          <circle cx="444" cy="${y}" r="4.5" fill="${linkDetected && p.status === "ok" ? wireColor : "var(--border-strong)"}" />
-          <text x="458" y="${y + 4}" fill="${st.broken ? "var(--fault)" : "var(--ink-secondary)"}" font-size="11" font-weight="600" font-family="var(--font-mono)">${escapeHtml(distLabel)}</text>
+          <circle cx="424" cy="${y}" r="4.5" fill="${linkDetected && p.status === "ok" ? wireColor : "var(--border-strong)"}" />
+          <text x="442" y="${y + 4}" fill="${st.broken ? "var(--fault)" : "var(--ink-secondary)"}" font-size="11" font-weight="600" font-family="var(--font-mono)">${escapeHtml(distLabel)}</text>
         </g>
       `;
     })
     .join("");
 
   container.innerHTML = `
-    <svg viewBox="0 0 600 202" class="wiremap-svg" role="img" aria-label="Diagrama de los 4 pares Ethernet RJ-45">
-      <rect x="108" y="10" width="16" height="176" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" />
-      <rect x="436" y="10" width="16" height="176" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" />
-      <text x="116" y="196" text-anchor="middle" fill="var(--ink-muted)" font-size="9.5" font-family="var(--font-mono)">NIC</text>
-      <text x="444" y="196" text-anchor="middle" fill="var(--ink-muted)" font-size="9.5" font-family="var(--font-mono)">EXTREMO</text>
+    <svg viewBox="0 0 560 202" class="wiremap-svg" role="img" aria-label="Diagrama de los 4 pares Ethernet RJ-45">
+      <rect x="120" y="10" width="16" height="176" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" />
+      <rect x="416" y="10" width="16" height="176" rx="4" fill="var(--bg-subtle)" stroke="var(--border-strong)" />
+      <text x="128" y="197" text-anchor="middle" fill="var(--ink-muted)" font-size="9.5" font-family="var(--font-mono)">NIC</text>
+      <text x="424" y="197" text-anchor="middle" fill="var(--ink-muted)" font-size="9.5" font-family="var(--font-mono)">EXTREMO</text>
       ${rowsSvg}
     </svg>
     <div class="stack-sm">

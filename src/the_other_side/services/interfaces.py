@@ -108,8 +108,14 @@ def get_default_gateways() -> dict[str, str]:
 def list_interfaces() -> list[NicInfo]:
     """Lista todas las tarjetas de red con estado físico, velocidad, dúplex y contadores de error."""
     addrs = psutil.net_if_addrs()
-    stats = psutil.net_if_stats()
-    io_counters = psutil.net_io_counters(pernic=True)
+    try:
+        stats = psutil.net_if_stats()
+    except Exception:
+        stats = {}
+    try:
+        io_counters = psutil.net_io_counters(pernic=True)
+    except Exception:
+        io_counters = {}
     gateways = get_default_gateways()
     af_packet = getattr(psutil, "AF_LINK", None)
 

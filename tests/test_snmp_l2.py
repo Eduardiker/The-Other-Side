@@ -172,3 +172,58 @@ async def test_snmp_l2_trace_locates_endpoint_port_and_errors() -> None:
     assert res.hops[1].sys_name == "SW-PLANTA2-04"
     assert res.hops[1].next_hop_type == "endpoint"
     assert res.hops[1].egress_in_errors == 3
+
+
+@pytest.mark.asyncio
+async def test_snmp_inspect_switch_ports() -> None:
+    from the_other_side.models import SnmpPortsRequest
+    from the_other_side.services.snmp_l2 import (
+        OID_IF_ADMIN_STATUS,
+        OID_IF_ALIAS,
+        inspect_switch_ports,
+    )
+
+    mib = {
+        OID_SYS_NAME: "SW-RACK-02",
+        OID_SYS_DESCR: "HPE Aruba 2930M",
+        f"{OID_IF_NAME}.1": "1/1",
+        f"{OID_IF_ALIAS}.1": "Camara Entrada Principal",
+        f"{OID_IF_ADMIN_STATUS}.1": 1,
+        f"{OID_IF_OPER_STATUS}.1": 1,
+        f"{OID_IF_HIGH_SPEED}.1": 1000,
+        f"{OID_IF_IN_ERRORS}.1": 12,
+        f"{OID_IF_OUT_ERRORS}.1": 0,
+        f"{OID_IF_NAME}.48": "1/48",
+        f"{OID_IF_ALIAS}.48": "Uplink Core Fibra",
+        f"{OID_IF_ADMIN_STATUS}.48": 1,
+        f"{OID_IF_OPER_STATUS}.48": 1,
+        f"{OID_IF_HIGH_SPEED}.48": 10000,
+        f"{OID_IF_IN_ERRORS}.48": 0,
+        f"{OID_IF_OUT_ERRORS}.48": 0,
+        f"{OID_LLDP_LOC_PORT_ID}.48": "1/48",
+        f"{OID_LLDP_REM_SYS_NAME}.0.48.1": "SW-CORE-01",
+        f"{OID_LLDP_REM_PORT_ID}.0.48.1": "Ten1/1/1",
+    }
+
+    loop = asyncio.get_running_loop()
+    transport, _ = await loop.create_datagram_endpoint(lambda: _MockSnmpAgent(mib), local_addr=("127.0.0.1", 0))
+    port = transport.get_extra_info("sockname")[1]
+    try:
+        res = await inspect_switch_ports(
+            SnmpPortsRequest(switch_ip="127.0.0.1", community="public", port=port, timeout_sec=1.5)
+        )
+    finally:
+        transport.close()
+
+    assert res.sys_name == "SW-RACK-02"
+    assert res.total_ports == 2
+    assert res.up_ports == 2
+    assert res.error_ports == 1
+
+    by_name = {p.name: p for p in res.ports}
+    assert by_name["1/1"].alias == "Camara Entrada Principal"
+    assert by_name["1/1"].in_errors == 12
+    assert by_name["1/48"].neighbor_name == "SW-CORE-01"
+    assert by_name["1/48"].neighbor_port == "Ten1/1/1"
+    assert by_name["1/48"].neighbor_protocol == "LLDP"
+

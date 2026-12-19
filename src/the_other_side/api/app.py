@@ -17,26 +17,43 @@ from the_other_side import __version__
 from the_other_side.config import WEB_DIR
 from the_other_side.models import (
     ArpScanResponse,
+    AutoTestResponse,
     CableDiagnosticResult,
+    DnsCheckRequest,
+    DnsCheckResponse,
     MacLookupResult,
     NeighborDiscoveryResponse,
     NicInfo,
+    PortScanRequest,
+    PortScanResponse,
+    SnmpPortsRequest,
+    SnmpPortsResponse,
     SnmpTraceRequest,
     SnmpTraceResponse,
     SystemOverview,
     TracerouteResponse,
+    WolRequest,
+    WolResponse,
 )
+from the_other_side.services.autotest import run_port_autotest
 from the_other_side.services.discovery import listen_lldp_cdp, scan_arp_neighbors
 from the_other_side.services.interfaces import is_admin_user, list_interfaces, run_cable_diagnostics
 from the_other_side.services.latency import run_traceroute, sanitize_target, stream_ping
 from the_other_side.services.mac_oui import mac_oui_service
+from the_other_side.services.port_tools import run_dns_check, scan_tcp_ports, send_wake_on_lan
 from the_other_side.services.reporting import build_markdown_report
-from the_other_side.services.snmp_l2 import trace_l2_switches
+from the_other_side.services.snmp_l2 import inspect_switch_ports, trace_l2_switches
 
 
 class CableTestRequest(BaseModel):
     interface: str
     run_tdr: bool = True
+
+
+class AutoTestRequest(BaseModel):
+    interface: str
+    dns_test_domain: str = "cloudflare.com"
+    check_public_ip: bool = True
 
 
 class NeighborListenRequest(BaseModel):
@@ -149,9 +166,45 @@ def create_app() -> FastAPI:
             resolve_names=req.resolve_names,
         )
 
+    @app.post("/api/autotest", response_model=AutoTestResponse)
+    async def api_autotest(req: AutoTestRequest) -> AutoTestResponse:
+        try:
+            sanitize_target(req.dns_test_domain)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await run_port_autotest(
+            interface=req.interface,
+            dns_test_domain=req.dns_test_domain,
+            check_public_ip=req.check_public_ip,
+        )
+
+    @app.post("/api/ports/scan", response_model=PortScanResponse)
+    async def api_ports_scan(req: PortScanRequest) -> PortScanResponse:
+        try:
+            sanitize_target(req.target)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await scan_tcp_ports(req)
+
+    @app.post("/api/dns/check", response_model=DnsCheckResponse)
+    async def api_dns_check(req: DnsCheckRequest) -> DnsCheckResponse:
+        try:
+            sanitize_target(req.hostname)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return await run_dns_check(req)
+
+    @app.post("/api/tools/wol", response_model=WolResponse)
+    async def api_tools_wol(req: WolRequest) -> WolResponse:
+        return send_wake_on_lan(req)
+
     @app.post("/api/snmp/trace", response_model=SnmpTraceResponse)
     async def api_snmp_trace(req: SnmpTraceRequest) -> SnmpTraceResponse:
         return await trace_l2_switches(req)
+
+    @app.post("/api/snmp/ports", response_model=SnmpPortsResponse)
+    async def api_snmp_ports(req: SnmpPortsRequest) -> SnmpPortsResponse:
+        return await inspect_switch_ports(req)
 
     @app.post("/api/report/markdown", response_class=PlainTextResponse)
     async def api_report_markdown(payload: dict[str, Any]) -> PlainTextResponse:

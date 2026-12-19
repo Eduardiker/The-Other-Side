@@ -229,3 +229,120 @@ class SystemOverview(BaseModel):
     oui_cache_count: int
     oui_builtin_count: int
     interfaces: list[NicInfo] = Field(default_factory=list)
+
+
+class AutoTestStep(BaseModel):
+    id: str
+    name: str
+    status: Literal["pass", "warn", "fail", "skip"]
+    summary: str
+    latency_ms: float | None = None
+    details: dict[str, str] = Field(default_factory=dict)
+
+
+class AutoTestResponse(BaseModel):
+    interface: str
+    overall_status: Literal["pass", "warn", "fail"]
+    duration_ms: float
+    ipv4: str | None = None
+    gateway_ip: str | None = None
+    gateway_mac: str | None = None
+    gateway_vendor: str | None = None
+    dhcp_server: str | None = None
+    dns_servers: list[str] = Field(default_factory=list)
+    public_ip: str | None = None
+    steps: list[AutoTestStep] = Field(default_factory=list)
+
+
+class OpenPortInfo(BaseModel):
+    port: int
+    service: str
+    rtt_ms: float
+    banner: str | None = None
+    http_title: str | None = None
+    tls_subject: str | None = None
+    tls_issuer: str | None = None
+    tls_not_after: str | None = None
+
+
+class PortScanRequest(BaseModel):
+    target: str
+    profile: Literal["infra", "common", "custom"] = "infra"
+    custom_ports: str | None = None
+    timeout_sec: float = Field(default=0.8, ge=0.2, le=5.0)
+    grab_banners: bool = True
+
+
+class PortScanResponse(BaseModel):
+    target: str
+    resolved_ip: str | None = None
+    hostname: str | None = None
+    scanned_count: int = 0
+    duration_ms: float = 0.0
+    open_ports: list[OpenPortInfo] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class DnsCheckRequest(BaseModel):
+    hostname: str = "cloudflare.com"
+    servers: list[str] = Field(default_factory=lambda: ["system", "1.1.1.1", "8.8.8.8"])
+
+
+class DnsServerProbe(BaseModel):
+    server: str
+    success: bool
+    latency_ms: float | None = None
+    records: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class DnsCheckResponse(BaseModel):
+    hostname: str
+    probes: list[DnsServerProbe] = Field(default_factory=list)
+
+
+class WolRequest(BaseModel):
+    mac: str
+    broadcast_ip: str = "255.255.255.255"
+    port: int = Field(default=9, ge=1, le=65535)
+
+
+class WolResponse(BaseModel):
+    success: bool
+    mac: str
+    broadcast_ip: str
+    port: int
+    message: str
+
+
+class SnmpPortsRequest(BaseModel):
+    switch_ip: str
+    community: str = "public"
+    port: int = Field(default=161, ge=1, le=65535)
+    timeout_sec: float = Field(default=2.0, ge=0.3, le=10.0)
+
+
+class SnmpSwitchPortInfo(BaseModel):
+    if_index: int
+    name: str
+    alias: str | None = None
+    admin_status: str | None = None
+    oper_status: str | None = None
+    speed_mbps: int | None = None
+    in_errors: int = 0
+    out_errors: int = 0
+    neighbor_name: str | None = None
+    neighbor_port: str | None = None
+    neighbor_protocol: str | None = None
+
+
+class SnmpPortsResponse(BaseModel):
+    switch_ip: str
+    sys_name: str | None = None
+    sys_descr: str | None = None
+    total_ports: int = 0
+    up_ports: int = 0
+    error_ports: int = 0
+    ports: list[SnmpSwitchPortInfo] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+

@@ -9,7 +9,14 @@ import socket
 import struct
 from typing import Any
 
-from the_other_side.models import SnmpSwitchHop, SnmpTraceRequest, SnmpTraceResponse
+from the_other_side.models import (
+    SnmpPortsRequest,
+    SnmpPortsResponse,
+    SnmpSwitchHop,
+    SnmpSwitchPortInfo,
+    SnmpTraceRequest,
+    SnmpTraceResponse,
+)
 from the_other_side.services.discovery import _read_os_arp_table
 from the_other_side.services.mac_oui import mac_oui_service, normalize_mac
 
@@ -38,11 +45,13 @@ OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 OID_SYS_NAME = "1.3.6.1.2.1.1.5.0"
 
 OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+OID_IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"
 OID_IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
 OID_IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
 OID_IF_OUT_ERRORS = "1.3.6.1.2.1.2.2.1.20"
 OID_IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 OID_IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
+OID_IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"
 
 # ARP MIB en switch (para resolver IP -> MAC si el usuario introdujo una IP)
 OID_IP_NET_TO_MEDIA_PHYS = "1.3.6.1.2.1.4.22.1.2"
@@ -725,3 +734,171 @@ async def trace_l2_switches(req: SnmpTraceRequest) -> SnmpTraceResponse:
         hops=hops,
         warnings=warnings,
     )
+
+
+async def inspect_switch_ports(req: SnmpPortsRequest) -> SnmpPortsResponse:
+    """Inspecciona la tabla completa de puertos de un switch por SNMP (estado, velocidad, alias, errores y vecinos)."""
+    ip = req.switch_ip.strip()
+    client = AsyncSnmpClient(host=ip, community=req.community, port=req.port, timeout=req.timeout_sec)
+
+    try:
+        sys_info = await client.get([OID_SYS_NAME, OID_SYS_DESCR])
+    except Exception as exc:
+        return SnmpPortsResponse(
+            switch_ip=ip,
+            warnings=[f"Sin respuesta SNMP desde {ip}:{req.port}: {exc}"],
+        )
+
+    if not sys_info:
+        return SnmpPortsResponse(
+            switch_ip=ip,
+            warnings=[f"El switch {ip} no devolvió sysName/sysDescr (revisa comunidad SNMP o ACL)."],
+        )
+
+    sys_name = _bytes_to_str(sys_info.get(OID_SYS_NAME)) or ip
+    sys_descr = _bytes_to_str(sys_info.get(OID_SYS_DESCR)) or None
+
+    (
+        if_names_raw,
+        if_descrs_raw,
+        if_alias_raw,
+        if_admin_raw,
+        if_oper_raw,
+        if_speed_raw,
+        if_in_err_raw,
+        if_out_err_raw,
+        lldp_loc_raw,
+        lldp_rem_sys_raw,
+        lldp_rem_port_raw,
+        cdp_dev_raw,
+        cdp_port_raw,
+    ) = await asyncio.gather(
+        client.walk(OID_IF_NAME, max_entries=500),
+        client.walk(OID_IF_DESCR, max_entries=500),
+        client.walk(OID_IF_ALIAS, max_entries=500),
+        client.walk(OID_IF_ADMIN_STATUS, max_entries=500),
+        client.walk(OID_IF_OPER_STATUS, max_entries=500),
+        client.walk(OID_IF_HIGH_SPEED, max_entries=500),
+        client.walk(OID_IF_IN_ERRORS, max_entries=500),
+        client.walk(OID_IF_OUT_ERRORS, max_entries=500),
+        client.walk(OID_LLDP_LOC_PORT_ID, max_entries=300),
+        client.walk(OID_LLDP_REM_SYS_NAME, max_entries=300),
+        client.walk(OID_LLDP_REM_PORT_ID, max_entries=300),
+        client.walk(OID_CDP_CACHE_DEVICE_ID, max_entries=300),
+        client.walk(OID_CDP_CACHE_DEVICE_PORT, max_entries=300),
+    )
+
+    def _by_last(tbl: dict[str, Any]) -> dict[int, Any]:
+        out: dict[int, Any] = {}
+        for oid, v in tbl.items():
+            try:
+                out[int(oid.rsplit(".", 1)[-1])] = v
+            except ValueError:
+                pass
+        return out
+
+    if_names = {k: _bytes_to_str(v) for k, v in _by_last(if_names_raw).items()}
+    if_descrs = {k: _bytes_to_str(v) for k, v in _by_last(if_descrs_raw).items()}
+    if_alias = {k: _bytes_to_str(v) for k, v in _by_last(if_alias_raw).items()}
+    if_admin = _by_last(if_admin_raw)
+    if_oper = _by_last(if_oper_raw)
+    if_speed = _by_last(if_speed_raw)
+    if_in_err = _by_last(if_in_err_raw)
+    if_out_err = _by_last(if_out_err_raw)
+
+    # Mapear vecinos LLDP por locPortNum y por nombre de puerto
+    lldp_by_loc: dict[int, tuple[str, str | None]] = {}
+    for oid, val in lldp_rem_sys_raw.items():
+        rel = oid[len(OID_LLDP_REM_SYS_NAME) + 1 :].split(".")
+        if len(rel) >= 3:
+            try:
+                loc_num = int(rel[1])
+            except ValueError:
+                continue
+            rem_name = _bytes_to_str(val)
+            rem_port_raw = lldp_rem_port_raw.get(f"{OID_LLDP_REM_PORT_ID}.{'.'.join(rel[:3])}")
+            rem_port = _bytes_to_str(rem_port_raw) if rem_port_raw is not None else None
+            lldp_by_loc[loc_num] = (rem_name, rem_port)
+
+    lldp_by_name: dict[str, tuple[str, str | None]] = {}
+    for oid, val in lldp_loc_raw.items():
+        try:
+            loc_num = int(oid.rsplit(".", 1)[-1])
+        except ValueError:
+            continue
+        if loc_num in lldp_by_loc:
+            lldp_by_name[_bytes_to_str(val).lower()] = lldp_by_loc[loc_num]
+
+    # Mapear vecinos CDP por ifIndex
+    cdp_by_if: dict[int, tuple[str, str | None]] = {}
+    for oid, val in cdp_dev_raw.items():
+        rel = oid[len(OID_CDP_CACHE_DEVICE_ID) + 1 :].split(".")
+        if len(rel) >= 2:
+            try:
+                idx = int(rel[0])
+            except ValueError:
+                continue
+            rem_name = _bytes_to_str(val)
+            rem_port_raw = cdp_port_raw.get(f"{OID_CDP_CACHE_DEVICE_PORT}.{rel[0]}.{rel[1]}")
+            rem_port = _bytes_to_str(rem_port_raw) if rem_port_raw is not None else None
+            cdp_by_if[idx] = (rem_name, rem_port)
+
+    all_indices = sorted(set(if_names.keys()) | set(if_descrs.keys()) | set(if_oper.keys()))
+    ports: list[SnmpSwitchPortInfo] = []
+    up_count = 0
+    err_count = 0
+
+    for idx in all_indices:
+        name = if_names.get(idx) or if_descrs.get(idx) or f"ifIndex-{idx}"
+        alias = if_alias.get(idx) or None
+        admin_st = IF_OPER_STATUS_MAP.get(if_admin.get(idx))
+        oper_st = IF_OPER_STATUS_MAP.get(if_oper.get(idx))
+        speed = int(if_speed[idx]) if isinstance(if_speed.get(idx), int) else None
+        in_e = int(if_in_err[idx]) if isinstance(if_in_err.get(idx), int) else 0
+        out_e = int(if_out_err[idx]) if isinstance(if_out_err.get(idx), int) else 0
+
+        if oper_st == "up":
+            up_count += 1
+        if in_e > 0 or out_e > 0:
+            err_count += 1
+
+        nb_name: str | None = None
+        nb_port: str | None = None
+        nb_proto: str | None = None
+
+        if name.lower() in lldp_by_name:
+            nb_name, nb_port = lldp_by_name[name.lower()]
+            nb_proto = "LLDP"
+        elif idx in lldp_by_loc:
+            nb_name, nb_port = lldp_by_loc[idx]
+            nb_proto = "LLDP"
+        elif idx in cdp_by_if:
+            nb_name, nb_port = cdp_by_if[idx]
+            nb_proto = "CDP"
+
+        ports.append(
+            SnmpSwitchPortInfo(
+                if_index=idx,
+                name=name,
+                alias=alias,
+                admin_status=admin_st,
+                oper_status=oper_st,
+                speed_mbps=speed,
+                in_errors=in_e,
+                out_errors=out_e,
+                neighbor_name=nb_name,
+                neighbor_port=nb_port,
+                neighbor_protocol=nb_proto,
+            )
+        )
+
+    return SnmpPortsResponse(
+        switch_ip=ip,
+        sys_name=sys_name,
+        sys_descr=sys_descr,
+        total_ports=len(ports),
+        up_ports=up_count,
+        error_ports=err_count,
+        ports=ports,
+    )
+

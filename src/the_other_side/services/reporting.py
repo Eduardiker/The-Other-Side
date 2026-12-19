@@ -106,4 +106,33 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             )
         lines.append("")
 
+    autotest = payload.get("autotest")
+    if isinstance(autotest, dict) and autotest.get("steps"):
+        lines.extend([
+            f"## 6. Auto-Test Integral del Punto de Red (`{autotest.get('overall_status', 'N/D').upper()}`)",
+            "",
+            f"- **IPv4 / Gateway:** `{autotest.get('ipv4') or '—'}` / `{autotest.get('gateway_ip') or '—'}` ({autotest.get('gateway_vendor') or '—'})",
+            f"- **Servidor DHCP:** `{autotest.get('dhcp_server') or 'N/D'}` · **IP Pública WAN:** `{autotest.get('public_ip') or 'N/D'}`",
+            "",
+            "| Prueba | Estado | Latencia | Resumen |",
+            "|---|---|---|---|",
+        ])
+        for st in autotest["steps"]:
+            ms = f"{st['latency_ms']} ms" if st.get("latency_ms") is not None else "—"
+            lines.append(f"| {st.get('name')} | `{st.get('status')}` | {ms} | {st.get('summary')} |")
+        lines.append("")
+
+    port_scan = payload.get("port_scan")
+    if isinstance(port_scan, dict) and port_scan.get("open_ports"):
+        lines.extend([
+            f"## 7. Servicios y Puertos Abiertos en `{port_scan.get('target')}` ({port_scan.get('resolved_ip')})",
+            "",
+            "| Puerto | Servicio | RTT | Banner / Título / TLS |",
+            "|---|---|---|---|",
+        ])
+        for op in port_scan["open_ports"]:
+            info = " · ".join(x for x in (op.get("http_title"), op.get("banner"), op.get("tls_subject")) if x) or "—"
+            lines.append(f"| `{op['port']}` | {op.get('service')} | {op.get('rtt_ms')} ms | {info} |")
+        lines.append("")
+
     return "\n".join(lines).strip() + "\n"

@@ -72,8 +72,42 @@ export const api = {
       }),
     }),
 
+  runAutoTest: (iface, dnsDomain = "cloudflare.com", checkPublicIp = true) =>
+    requestJson("/api/autotest", {
+      method: "POST",
+      body: JSON.stringify({
+        interface: iface,
+        dns_test_domain: dnsDomain,
+        check_public_ip: checkPublicIp,
+      }),
+    }),
+
+  scanPorts: (payload) =>
+    requestJson("/api/ports/scan", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  checkDns: (hostname, servers) =>
+    requestJson("/api/dns/check", {
+      method: "POST",
+      body: JSON.stringify({ hostname, servers }),
+    }),
+
+  sendWol: (mac, broadcastIp = "255.255.255.255", port = 9) =>
+    requestJson("/api/tools/wol", {
+      method: "POST",
+      body: JSON.stringify({ mac, broadcast_ip: broadcastIp, port }),
+    }),
+
   traceSnmpL2: (payload) =>
     requestJson("/api/snmp/trace", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  inspectSwitchPorts: (payload) =>
+    requestJson("/api/snmp/ports", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
