@@ -64,8 +64,33 @@ El panel se abrirá automáticamente en `http://127.0.0.1:8765`.
 
 ---
 
+## App nativa para Android (.apk en Kotlin)
+
+En la carpeta `android/` se incluye una aplicación nativa para **Android 8.0+ (API 26+)** construida con **Kotlin + Jetpack Compose** (sin depender de Termux ni root):
+
+- **Enlace activo y escáner LAN `/24`**: detecta adaptadores **USB-C a Ethernet RJ-45** y Wi-Fi (`ConnectivityManager`), IP/subred, gateway, DNS, señal/velocidad y escanea equipos activos y puertos de infraestructura (`22`, `80`, `443`, `445`, `3389`, `8080`).
+- **Consulta MAC / OUI**: misma base integrada + caché local + consulta online automática (`maclookup.app` / `macvendors.com`), extracción por lotes pegando tablas de switch y detección de MACs aleatorias (LAA) y protocolos L2.
+- **Ping continuo con gráfica en vivo y Traceroute / MTR**: mide RTT, media, jitter y pérdida usando `/system/bin/ping` sin root.
+- **Traza de saltos L2 entre switches (SNMPv2c)**: cliente ASN.1/BER puro en Kotlin que sigue tablas MAC (`Q-BRIDGE-MIB` / `BRIDGE-MIB`) y vecinos `LLDP`/`CDP` hasta el puerto exacto donde está pinchado el cable.
+- **Compartir informe**: genera un informe Markdown y lo envía por el menú compartir nativo de Android (WhatsApp, correo, tickets, etc.).
+
+### Compilar o descargar el APK
+- **Desde GitHub Actions**: cada push en `android/` ejecuta los tests unitarios y publica el artefacto `TheOtherSide-android-debug-apk` listo para instalar en el móvil.
+- **En local (Android Studio o CLI)**:
+  ```bash
+  cd android
+  gradle testDebugUnitTest assembleDebug
+  # APK generado en: android/app/build/outputs/apk/debug/app-debug.apk
+  ```
+
+---
+
 ## Ejecutar pruebas automatizadas
 
 ```bash
+# Backend Python
 .venv/bin/pytest -v
+
+# App Android (Kotlin)
+cd android && gradle testDebugUnitTest
 ```
