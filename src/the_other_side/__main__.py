@@ -1,14 +1,14 @@
-"""Punto de entrada CLI para iniciar The Other Side."""
+"""Punto de entrada principal de The Other Side (modo 100% terminal por defecto)."""
 
 from __future__ import annotations
 
 import argparse
+import sys
 import threading
 import time
 import webbrowser
 
-import uvicorn
-
+from the_other_side.cli import start_terminal_app
 from the_other_side.config import DEFAULT_HOST, DEFAULT_PORT
 
 
@@ -23,18 +23,39 @@ def _open_browser_later(url: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="the-other-side",
-        description="The Other Side — Panel de diagnóstico de red en campo (LLDP/CDP, MAC/OUI, Cable TDR, MTR y SNMP L2).",
+        description=(
+            "The Other Side — Herramienta interactiva en terminal de diagnóstico de red en campo "
+            "(Auto-Test, Cable TDR, LLDP/CDP, MAC/OUI, ARP, Ping/MTR, SNMP L2, Puertos TCP, DNS y WoL)."
+        ),
     )
-    parser.add_argument("--host", default=DEFAULT_HOST, help=f"Dirección de escucha (por defecto: {DEFAULT_HOST})")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Puerto HTTP (por defecto: {DEFAULT_PORT})")
-    parser.add_argument("--no-browser", action="store_true", help="No abrir automáticamente el navegador")
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Opcional: iniciar el panel web local en lugar del modo terminal interactivo.",
+    )
+    parser.add_argument("--host", default=DEFAULT_HOST, help=f"Dirección de escucha para --web (por defecto: {DEFAULT_HOST})")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Puerto HTTP para --web (por defecto: {DEFAULT_PORT})")
+    parser.add_argument("--no-browser", action="store_true", help="Con --web, no abrir automáticamente el navegador.")
     args = parser.parse_args()
 
-    url = f"http://{args.host}:{args.port}"
-    if not args.no_browser:
-        threading.Thread(target=_open_browser_later, args=(url,), daemon=True).start()
+    if args.web:
+        try:
+            import uvicorn
+        except ImportError:
+            print(
+                "El modo --web requiere dependencias opcionales. Instálalas con: pip install -e '.[web]'",
+                file=sys.stderr,
+            )
+            sys.exit(1)
 
-    uvicorn.run("the_other_side.api.app:app", host=args.host, port=args.port, log_level="info")
+        url = f"http://{args.host}:{args.port}"
+        if not args.no_browser:
+            threading.Thread(target=_open_browser_later, args=(url,), daemon=True).start()
+        uvicorn.run("the_other_side.api.app:app", host=args.host, port=args.port, log_level="info")
+        return
+
+    # Modo por defecto: 100% terminal interactiva (CMD / PowerShell / bash)
+    start_terminal_app()
 
 
 if __name__ == "__main__":

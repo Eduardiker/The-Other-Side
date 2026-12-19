@@ -4,23 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "the-other-side"
-version = "0.1.0"
-description = "Herramienta multiplataforma de diagnóstico de red en campo: LLDP/CDP, consulta MAC/OUI, test físico de cable TDR, MTR/latencia y traza de saltos L2 por SNMP."
+version = "0.2.0"
+description = "Herramienta multiplataforma de diagnóstico de red en campo (terminal interactiva): Auto-Test, LLDP/CDP, MAC/OUI, cable TDR, ping/MTR, SNMP L2, puertos TCP, DNS y WoL."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.30.0",
+    "rich>=13.7.0",
+    "pydantic>=2.9.0",
     "psutil>=6.0.0",
     "scapy>=2.6.0",
     "httpx>=0.27.0",
-    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]
+web = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "websockets>=13.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "websockets>=13.0",
 ]
 
 [project.scripts]

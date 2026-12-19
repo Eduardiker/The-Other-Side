@@ -1,13 +1,14 @@
-"""Generación de informes de campo en Markdown a partir de diagnósticos capturados."""
+"""Generación y guardado de informes de campo en Markdown (.md) y texto plano (.txt)."""
 
 from __future__ import annotations
 
 import datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 
 def build_markdown_report(payload: dict[str, Any]) -> str:
-    """Genera un informe técnico limpio en Markdown listo para adjuntar a un ticket o incidencia."""
+    """Genera un informe técnico en Markdown listo para adjuntar a un ticket o incidencia."""
     ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines: list[str] = [
         "# Informe de Diagnóstico de Red — The Other Side",
@@ -18,10 +19,26 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
         "",
     ]
 
+    autotest = payload.get("autotest")
+    if isinstance(autotest, dict) and autotest.get("steps"):
+        lines.extend([
+            f"## Auto-Test Integral del Punto de Red (`{str(autotest.get('overall_status', 'N/D')).upper()}`)",
+            "",
+            f"- **IPv4 / Gateway:** `{autotest.get('ipv4') or '—'}` / `{autotest.get('gateway_ip') or '—'}` ({autotest.get('gateway_vendor') or '—'})",
+            f"- **Servidor DHCP:** `{autotest.get('dhcp_server') or 'N/D'}` · **IP Pública WAN:** `{autotest.get('public_ip') or 'N/D'}`",
+            "",
+            "| Prueba | Estado | Latencia | Resumen |",
+            "|---|---|---|---|",
+        ])
+        for st in autotest["steps"]:
+            ms = f"{st['latency_ms']} ms" if st.get("latency_ms") is not None else "—"
+            lines.append(f"| {st.get('name')} | `{st.get('status')}` | {ms} | {st.get('summary')} |")
+        lines.append("")
+
     cable = payload.get("cable")
     if isinstance(cable, dict):
         lines.extend([
-            "## 1. Enlace Físico y Diagnóstico de Cable",
+            "## Enlace Físico y Diagnóstico de Cable (TDR)",
             "",
             f"- **Estado global:** `{cable.get('overall_status', 'unknown')}`",
             f"- **Enlace detectado:** {'Sí' if cable.get('link_detected') else 'No'}",
@@ -44,7 +61,7 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
 
     neighbors = payload.get("neighbors") or []
     if neighbors:
-        lines.extend(["## 2. Al Otro Lado del Cable (LLDP / CDP)", ""])
+        lines.extend(["## Al Otro Lado del Cable (LLDP / CDP)", ""])
         for nb in neighbors:
             lines.append(f"### [{nb.get('protocol')}] {nb.get('system_name') or nb.get('source_mac')}")
             lines.append(f"- **Puerto remoto:** `{nb.get('port_id') or 'N/D'}` ({nb.get('port_description') or '—'})")
@@ -57,25 +74,51 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
                 lines.append(f"- **PoE:** {nb['poe_info']}")
             lines.append("")
 
+    mac_lookups = payload.get("mac_lookups") or []
+    if mac_lookups:
+        lines.extend([
+            "## Consultas de Fabricante MAC / OUI",
+            "",
+            "| MAC | Prefijo OUI | Fabricante | Fuente | Tipo probable |",
+            "|---|---|---|---|---|",
+        ])
+        for m in mac_lookups:
+            lines.append(
+                f"| `{m.get('mac') or m.get('query')}` | `{m.get('oui_prefix') or '—'}` | {m.get('vendor')} | {m.get('source')} | {m.get('device_hint') or '—'} |"
+            )
+        lines.append("")
+
     arp_entries = payload.get("arp_entries") or []
     if arp_entries:
         lines.extend([
-            "## 3. Vecinos ARP Descubiertos en el Segmento",
+            "## Vecinos ARP Descubiertos en el Segmento",
             "",
             "| IP | MAC | Fabricante | Rol |",
             "|---|---|---|---|",
         ])
-        for e in arp_entries[:60]:
+        for e in arp_entries[:80]:
             role = "Gateway" if e.get("is_gateway") else ("LAA/Privada" if e.get("is_locally_administered") else "Host")
             lines.append(f"| `{e.get('ip')}` | `{e.get('mac')}` | {e.get('vendor')} | {role} |")
         lines.append("")
 
+    ping_summary = payload.get("ping_summary")
+    if isinstance(ping_summary, dict) and ping_summary.get("sent"):
+        lines.extend([
+            f"## Monitor de Latencia (Ping -> `{ping_summary.get('target')}`)",
+            "",
+            f"- **IP resuelta:** `{ping_summary.get('resolved_ip') or '—'}`",
+            f"- **Paquetes:** {ping_summary.get('sent')} enviados / {ping_summary.get('received')} recibidos ({ping_summary.get('loss_pct')}% pérdida)",
+            f"- **RTT Mín / Media / Máx:** {ping_summary.get('min_ms') or '—'} / {ping_summary.get('avg_ms') or '—'} / {ping_summary.get('max_ms') or '—'} ms",
+            f"- **Jitter:** {ping_summary.get('jitter_ms') if ping_summary.get('jitter_ms') is not None else '—'} ms",
+            "",
+        ])
+
     traceroute = payload.get("traceroute")
     if isinstance(traceroute, dict) and traceroute.get("hops"):
         lines.extend([
-            f"## 4. Saltos de Red y Tiempos (MTR -> `{traceroute.get('target')}`)",
+            f"## Saltos de Red y Tiempos (MTR -> `{traceroute.get('target')}`)",
             "",
-            "| Salto | IP | Hostname | Pérdida | Media | Mín | Máx | Jitter |",
+            "| Salto | IP | Hostname / L2 | Pérdida | Media | Mín | Máx | Jitter |",
             "|---|---|---|---|---|---|---|---|",
         ])
         for h in traceroute["hops"]:
@@ -83,13 +126,14 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             mn = f"{h['min_ms']} ms" if h.get("min_ms") is not None else "—"
             mx = f"{h['max_ms']} ms" if h.get("max_ms") is not None else "—"
             jit = f"{h['jitter_ms']} ms" if h.get("jitter_ms") is not None else "—"
-            lines.append(f"| {h['hop']} | `{h.get('ip') or '*'}` | {h.get('hostname') or '—'} | {h.get('loss_pct', 0)}% | {avg} | {mn} | {mx} | {jit} |")
+            ident = " · ".join(x for x in (h.get("hostname"), h.get("mac"), h.get("vendor")) if x) or "—"
+            lines.append(f"| {h['hop']} | `{h.get('ip') or '*'}` | {ident} | {h.get('loss_pct', 0)}% | {avg} | {mn} | {mx} | {jit} |")
         lines.append("")
 
     snmp = payload.get("snmp_trace")
     if isinstance(snmp, dict) and snmp.get("hops"):
         lines.extend([
-            f"## 5. Traza de Saltos L2 entre Switches (MAC `{snmp.get('target_mac')}` — {snmp.get('target_vendor')})",
+            f"## Traza de Saltos L2 entre Switches (MAC `{snmp.get('target_mac')}` — {snmp.get('target_vendor')})",
             "",
             f"- **Saltos entre switches:** {snmp.get('total_switch_hops')}",
             f"- **Puerto final localizado:** `{snmp.get('endpoint_switch') or '—'} :: {snmp.get('endpoint_port') or '—'}`",
@@ -106,26 +150,28 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             )
         lines.append("")
 
-    autotest = payload.get("autotest")
-    if isinstance(autotest, dict) and autotest.get("steps"):
+    snmp_ports = payload.get("snmp_ports")
+    if isinstance(snmp_ports, dict) and snmp_ports.get("ports"):
         lines.extend([
-            f"## 6. Auto-Test Integral del Punto de Red (`{autotest.get('overall_status', 'N/D').upper()}`)",
+            f"## Inspector de Puertos de Switch (`{snmp_ports.get('sys_name') or snmp_ports.get('switch_ip')}`)",
             "",
-            f"- **IPv4 / Gateway:** `{autotest.get('ipv4') or '—'}` / `{autotest.get('gateway_ip') or '—'}` ({autotest.get('gateway_vendor') or '—'})",
-            f"- **Servidor DHCP:** `{autotest.get('dhcp_server') or 'N/D'}` · **IP Pública WAN:** `{autotest.get('public_ip') or 'N/D'}`",
+            f"- **Total puertos:** {snmp_ports.get('total_ports')} · **UP:** {snmp_ports.get('up_ports')} · **Con errores:** {snmp_ports.get('error_ports')}",
             "",
-            "| Prueba | Estado | Latencia | Resumen |",
-            "|---|---|---|---|",
+            "| Puerto | Alias | Estado | Velocidad | Errores RX/TX | Vecino |",
+            "|---|---|---|---|---|---|",
         ])
-        for st in autotest["steps"]:
-            ms = f"{st['latency_ms']} ms" if st.get("latency_ms") is not None else "—"
-            lines.append(f"| {st.get('name')} | `{st.get('status')}` | {ms} | {st.get('summary')} |")
+        for sp in snmp_ports["ports"]:
+            spd = f"{sp['speed_mbps']}M" if sp.get("speed_mbps") else "—"
+            nb = f"{sp.get('neighbor_name')} ({sp.get('neighbor_port') or '—'})" if sp.get("neighbor_name") else "—"
+            lines.append(
+                f"| `{sp.get('name')}` | {sp.get('alias') or '—'} | {sp.get('oper_status') or '—'} | {spd} | {sp.get('in_errors', 0)}/{sp.get('out_errors', 0)} | {nb} |"
+            )
         lines.append("")
 
     port_scan = payload.get("port_scan")
     if isinstance(port_scan, dict) and port_scan.get("open_ports"):
         lines.extend([
-            f"## 7. Servicios y Puertos Abiertos en `{port_scan.get('target')}` ({port_scan.get('resolved_ip')})",
+            f"## Servicios y Puertos Abiertos en `{port_scan.get('target')}` ({port_scan.get('resolved_ip')})",
             "",
             "| Puerto | Servicio | RTT | Banner / Título / TLS |",
             "|---|---|---|---|",
@@ -135,4 +181,208 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             lines.append(f"| `{op['port']}` | {op.get('service')} | {op.get('rtt_ms')} ms | {info} |")
         lines.append("")
 
+    dns_check = payload.get("dns_check")
+    if isinstance(dns_check, dict) and dns_check.get("probes"):
+        lines.extend([
+            f"## Comparador DNS (`{dns_check.get('hostname')}`)",
+            "",
+            "| Servidor | Estado | Latencia | Registros A |",
+            "|---|---|---|---|",
+        ])
+        for pr in dns_check["probes"]:
+            st = "OK" if pr.get("success") else f"Error ({pr.get('error') or 'fallo'})"
+            ms = f"{pr['latency_ms']} ms" if pr.get("latency_ms") is not None else "—"
+            recs = ", ".join(pr.get("records") or []) or "—"
+            lines.append(f"| `{pr.get('server')}` | {st} | {ms} | {recs} |")
+        lines.append("")
+
+    wol = payload.get("wol")
+    if isinstance(wol, dict) and wol.get("mac"):
+        lines.extend([
+            "## Wake-on-LAN (Magic Packet)",
+            "",
+            f"- **MAC:** `{wol.get('mac')}` · **Destino:** `{wol.get('broadcast_ip')}:{wol.get('port')}`",
+            f"- **Resultado:** {wol.get('message')}",
+            "",
+        ])
+
     return "\n".join(lines).strip() + "\n"
+
+
+def build_text_report(payload: dict[str, Any]) -> str:
+    """Genera un informe limpio en texto plano (.txt) ideal para Bloc de Notas / CMD / logs."""
+    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sep = "=" * 76
+    sub = "-" * 76
+    lines: list[str] = [
+        sep,
+        "  THE OTHER SIDE - INFORME DE DIAGNOSTICO DE RED",
+        sep,
+        f"  Fecha y hora : {ts}",
+        f"  Equipo       : {payload.get('hostname', 'N/D')} ({payload.get('os_name', 'N/D')})",
+        f"  Interfaz     : {payload.get('interface', 'N/D')}",
+        sep,
+        "",
+    ]
+
+    autotest = payload.get("autotest")
+    if isinstance(autotest, dict) and autotest.get("steps"):
+        lines.append(f"[AUTO-TEST INTEGRAL] Estado global: {str(autotest.get('overall_status', 'N/D')).upper()}")
+        lines.append(sub)
+        lines.append(f"  IPv4 / Gateway : {autotest.get('ipv4') or '-'} / {autotest.get('gateway_ip') or '-'}")
+        lines.append(f"  DHCP / WAN     : {autotest.get('dhcp_server') or 'N/D'} / {autotest.get('public_ip') or 'N/D'}")
+        for st in autotest["steps"]:
+            ms = f" ({st['latency_ms']} ms)" if st.get("latency_ms") is not None else ""
+            lines.append(f"  [{str(st.get('status', '')).upper():4s}] {st.get('name')}{ms}: {st.get('summary')}")
+        lines.append("")
+
+    cable = payload.get("cable")
+    if isinstance(cable, dict):
+        lines.append("[ENLACE FISICO Y DIAGNOSTICO DE CABLE (TDR)]")
+        lines.append(sub)
+        lines.append(f"  Estado global  : {cable.get('overall_status', 'unknown')}")
+        lines.append(f"  Enlace         : {'UP' if cable.get('link_detected') else 'DOWN'} | {cable.get('speed_mbps', 0)} Mbps | {cable.get('duplex', 'unknown')}")
+        lines.append(f"  Errores RX/TX  : {cable.get('rx_errors', 0)} / {cable.get('tx_errors', 0)} | TDR HW: {'Si' if cable.get('tdr_supported') else 'No'}")
+        for p in cable.get("pairs") or []:
+            dist = f" (~{p['fault_length_m']:.1f} m)" if p.get("fault_length_m") is not None else ""
+            lines.append(f"    - {p.get('pair'):18s} [Pines {p.get('pins')}]: {p.get('status_label')}{dist}")
+        for f in cable.get("findings") or []:
+            lines.append(f"  * {f}")
+        lines.append("")
+
+    neighbors = payload.get("neighbors") or []
+    if neighbors:
+        lines.append("[AL OTRO LADO DEL CABLE (LLDP / CDP)]")
+        lines.append(sub)
+        for nb in neighbors:
+            lines.append(f"  [{nb.get('protocol')}] {nb.get('system_name') or nb.get('source_mac')}")
+            lines.append(f"    Puerto remoto : {nb.get('port_id') or 'N/D'} ({nb.get('port_description') or '-'})")
+            lines.append(f"    MAC / Fabr.   : {nb.get('source_mac')} ({nb.get('source_vendor') or 'Desconocido'})")
+            lines.append(f"    IP gestion    : {', '.join(nb.get('management_ips') or ['-'])}")
+            lines.append(f"    VLAN / Voz    : {nb.get('vlan_id') or '-'} / {nb.get('voice_vlan_id') or '-'}")
+            if nb.get("platform"):
+                lines.append(f"    Plataforma    : {nb['platform']}")
+            if nb.get("poe_info"):
+                lines.append(f"    PoE           : {nb['poe_info']}")
+        lines.append("")
+
+    mac_lookups = payload.get("mac_lookups") or []
+    if mac_lookups:
+        lines.append("[CONSULTAS MAC / OUI]")
+        lines.append(sub)
+        for m in mac_lookups:
+            hint = f" [{m['device_hint']}]" if m.get("device_hint") else ""
+            lines.append(f"  {str(m.get('mac') or m.get('query')):18s} | {m.get('vendor')} ({m.get('source')}){hint}")
+        lines.append("")
+
+    arp_entries = payload.get("arp_entries") or []
+    if arp_entries:
+        lines.append(f"[VECINOS ARP DESCUBIERTOS ({len(arp_entries)})]")
+        lines.append(sub)
+        for e in arp_entries[:80]:
+            gw = " [GW]" if e.get("is_gateway") else ""
+            lines.append(f"  {str(e.get('ip')):16s} | {str(e.get('mac')):18s} | {e.get('vendor')}{gw}")
+        lines.append("")
+
+    ping_summary = payload.get("ping_summary")
+    if isinstance(ping_summary, dict) and ping_summary.get("sent"):
+        lines.append(f"[MONITOR PING -> {ping_summary.get('target')}]")
+        lines.append(sub)
+        lines.append(
+            f"  Enviados: {ping_summary.get('sent')} | Recibidos: {ping_summary.get('received')} | Perdida: {ping_summary.get('loss_pct')}%"
+        )
+        lines.append(
+            f"  RTT Min/Med/Max: {ping_summary.get('min_ms') or '-'}/{ping_summary.get('avg_ms') or '-'}/{ping_summary.get('max_ms') or '-'} ms | Jitter: {ping_summary.get('jitter_ms') if ping_summary.get('jitter_ms') is not None else '-'} ms"
+        )
+        lines.append("")
+
+    traceroute = payload.get("traceroute")
+    if isinstance(traceroute, dict) and traceroute.get("hops"):
+        lines.append(f"[TRACEROUTE / MTR -> {traceroute.get('target')} ({traceroute.get('resolved_ip')})]")
+        lines.append(sub)
+        for h in traceroute["hops"]:
+            avg = f"{h['avg_ms']} ms" if h.get("avg_ms") is not None else "*"
+            jit = f"{h['jitter_ms']} ms" if h.get("jitter_ms") is not None else "-"
+            ident = " ".join(x for x in (h.get("hostname"), h.get("mac"), h.get("vendor")) if x)
+            lines.append(f"  #{h['hop']:2d}  {str(h.get('ip') or '* * *'):16s}  Perd:{h.get('loss_pct', 0):5.1f}%  Med:{avg:10s}  Jit:{jit:8s}  {ident}")
+        lines.append("")
+
+    snmp = payload.get("snmp_trace")
+    if isinstance(snmp, dict) and snmp.get("hops"):
+        lines.append(f"[TRAZA SALTOS L2 SNMP -> MAC {snmp.get('target_mac')} ({snmp.get('target_vendor')})]")
+        lines.append(sub)
+        lines.append(f"  Saltos: {snmp.get('total_switch_hops')} | Puerto final: {snmp.get('endpoint_switch') or '-'} :: {snmp.get('endpoint_port') or '-'}")
+        for sh in snmp["hops"]:
+            spd = f"{sh['egress_speed_mbps']}M" if sh.get("egress_speed_mbps") else "-"
+            errs = f"{sh.get('egress_in_errors') or 0}/{sh.get('egress_out_errors') or 0}"
+            lines.append(
+                f"  #{sh['hop_index']} {str(sh.get('sys_name') or sh.get('switch_ip')):20s} ({sh.get('switch_ip')}) -> {sh.get('egress_port') or '-'} [{spd}, VLAN {sh.get('vlan_id') or '-'}, Err {errs}] => {sh.get('next_hop_type')}"
+            )
+        lines.append("")
+
+    snmp_ports = payload.get("snmp_ports")
+    if isinstance(snmp_ports, dict) and snmp_ports.get("ports"):
+        lines.append(f"[PUERTOS SWITCH SNMP -> {snmp_ports.get('sys_name') or snmp_ports.get('switch_ip')}]")
+        lines.append(sub)
+        for sp in snmp_ports["ports"]:
+            spd = f"{sp['speed_mbps']}M" if sp.get("speed_mbps") else "-"
+            nb = f" -> {sp.get('neighbor_name')} ({sp.get('neighbor_port') or '-'})" if sp.get("neighbor_name") else ""
+            lines.append(
+                f"  {str(sp.get('name')):14s} | {str(sp.get('oper_status') or '-'):6s} | {spd:7s} | Err {sp.get('in_errors', 0)}/{sp.get('out_errors', 0)} | {sp.get('alias') or '-'}{nb}"
+            )
+        lines.append("")
+
+    port_scan = payload.get("port_scan")
+    if isinstance(port_scan, dict) and port_scan.get("open_ports"):
+        lines.append(f"[PUERTOS TCP ABIERTOS -> {port_scan.get('target')} ({port_scan.get('resolved_ip')})]")
+        lines.append(sub)
+        for op in port_scan["open_ports"]:
+            info = " | ".join(x for x in (op.get("http_title"), op.get("banner"), op.get("tls_subject")) if x)
+            lines.append(f"  {op['port']:5d}/tcp  {str(op.get('service')):20s}  {op.get('rtt_ms')} ms  {info}")
+        lines.append("")
+
+    dns_check = payload.get("dns_check")
+    if isinstance(dns_check, dict) and dns_check.get("probes"):
+        lines.append(f"[COMPARADOR DNS -> {dns_check.get('hostname')}]")
+        lines.append(sub)
+        for pr in dns_check["probes"]:
+            st = "OK" if pr.get("success") else f"ERR ({pr.get('error') or 'fallo'})"
+            ms = f"{pr['latency_ms']} ms" if pr.get("latency_ms") is not None else "-"
+            recs = ", ".join(pr.get("records") or []) or "-"
+            lines.append(f"  {str(pr.get('server')):16s} | {st:10s} | {ms:10s} | {recs}")
+        lines.append("")
+
+    wol = payload.get("wol")
+    if isinstance(wol, dict) and wol.get("mac"):
+        lines.append("[WAKE-ON-LAN]")
+        lines.append(sub)
+        lines.append(f"  {wol.get('message')}")
+        lines.append("")
+
+    return "\n".join(lines).strip() + "\n"
+
+
+def save_report_file(
+    payload: dict[str, Any],
+    fmt: Literal["md", "txt"] = "md",
+    output_path: str | Path | None = None,
+    prefix: str = "the-other-side",
+) -> Path:
+    """Guarda el informe en formato Markdown (.md) o texto plano (.txt) y devuelve la ruta generada."""
+    ext = "txt" if fmt.lower() == "txt" else "md"
+    content = build_text_report(payload) if ext == "txt" else build_markdown_report(payload)
+
+    if output_path:
+        path = Path(output_path).expanduser()
+        if path.is_dir():
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            path = path / f"{prefix}-{stamp}.{ext}"
+        elif path.suffix.lower() not in (".md", ".txt"):
+            path = path.with_suffix(f".{ext}")
+    else:
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        path = Path.cwd() / f"{prefix}-{stamp}.{ext}"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path.resolve()

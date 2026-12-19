@@ -1,20 +1,23 @@
 # The Other Side
 
-Herramienta multiplataforma (**Windows y Linux**) de diagnóstico de red en campo para técnicos de infraestructuras, con panel web local en tiempo real.
+Herramienta multiplataforma (**Windows CMD / PowerShell y Linux**) de diagnóstico de red en campo **100% desde terminal** para técnicos de infraestructuras (más app nativa Android en `android/`).
 
-Permite responder en segundos a las preguntas habituales cuando te conectas a una roseta o patch panel:
-- **Auto-Test 1-Clic del Punto de Red (estilo LinkRunner)** — Comprueba de golpe Capa 1 (enlace/cable), IP/servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida WAN/IP pública en una tarjeta de estado `OK / AVISO / FALLO`.
-- **¿Qué hay al otro lado del cable?** — Escucha pasiva de tramas **LLDP** (IEEE 802.1AB) y **CDP** (Cisco) para identificar switch, puerto, VLAN nativa/voz, PoE, modelo e IP de gestión.
-- **¿De qué fabricante es esta MAC?** — Consulta híbrida de **MAC / OUI** con base integrada, caché SQLite persistente, consulta online automática (`maclookup.app` / `macvendors.com`), detección de MACs aleatorias (LAA) / protocolos L2 (STP, LLDP, VRRP, HSRP) y botón de descarga de la base completa oficial del IEEE para trabajar **100% offline** en salas técnicas sin internet.
-- **¿Hay algún cable cortado o degradado?** — Diagnóstico físico del enlace (estado, velocidad, dúplex, errores RX/TX/CRC), mapa visual de los 4 pares RJ-45 (T568B), detección heurística (ej. caída a 100 Mbps en NIC Gigabit por fallo en pares 4-5 / 7-8) y prueba **TDR por hardware** (`ethtool --cable-test` en Linux) con estimación de distancia al corte en metros.
-- **¿Cuántos saltos y qué tiempos tengo?** — Monitor continuo de **latencia, jitter y pérdida de paquetes** en vivo sobre WebSocket con gráfica en tiempo real, más **Traceroute / MTR** con MAC y fabricante del primer salto local.
-- **¿Por qué switches pasa y cómo están sus puertos?** — Trazador automático de **saltos L2 entre switches por SNMPv2c** (cliente ASN.1/BER propio en Python) consultando `Q-BRIDGE-MIB`/`BRIDGE-MIB` y `LLDP-MIB`/`CISCO-CDP-MIB`, más un **Inspector completo de puertos de switch** (`ifAlias`, estado Admin/Oper, velocidad, errores físicos RX/TX y vecinos LLDP/CDP).
-- **Puertos TCP, Banners/TLS, DNS y Wake-on-LAN** — Escáner rápido de puertos de infraestructura con captura de banners SSH/HTTP y certificados TLS, comparador de latencia DNS multi-servidor y envío de *Magic Packets* Wake-on-LAN por MAC.
-- **Informes listos para ticket** — Exportación en un clic del diagnóstico completo en formato **Markdown (`.md`)**.
+Al iniciarla te da la bienvenida, detecta automáticamente tu interfaz de red y gateway, y te ofrece un **menú interactivo numerado** para lanzar cualquier diagnóstico y **exportar tanto resultados individuales como la sesión completa a Markdown (`.md`) o texto plano (`.txt`)**:
+
+1. **Auto-Test 1-Clic del Punto de Red (estilo Fluke LinkRunner)** — Capa 1 (enlace/cable), IP y servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida externa / IP pública WAN.
+2. **Enlace físico y Test de Cable (TDR)** — Estado, velocidad, dúplex, errores RX/TX, mapa visual en consola de los 4 pares RJ-45 (T568B) y prueba **TDR por hardware** (`ethtool --cable-test` en Linux) con distancia aproximada al corte en metros.
+3. **¿Qué hay al otro lado del cable? (LLDP / CDP)** — Escucha pasiva en capa 2 para identificar switch, puerto, VLAN nativa/voz, PoE, plataforma e IP de gestión.
+4. **Consulta de MAC / Fabricante (OUI)** — Individual o por lotes (pegando salidas de switch), con base integrada, caché SQLite local, API online (`maclookup.app` / `macvendors.com`), detección de MACs aleatorias (LAA) / protocolos L2 y descarga de la tabla oficial completa del IEEE para trabajar **100% offline**.
+5. **Descubrir equipos en red local (ARP)** — Tabla ARP pasiva o escaneo activo de la subred local con fabricante y detección del gateway.
+6. **Monitor de Ping continuo en vivo** — RTT, mín/media/máx, jitter, pérdida y gráfica *sparkline* en tiempo real dentro de la propia terminal.
+7. **Traceroute / MTR (Saltos L3)** — Tabla salto a salto con pérdida, tiempos, jitter y MAC/fabricante del primer salto local.
+8. **Saltos L2 entre Switches (SNMPv2c)** — Cliente ASN.1/BER propio en Python que sigue una MAC o IP por `Q-BRIDGE-MIB`/`BRIDGE-MIB` y `LLDP-MIB`/`CISCO-CDP-MIB` mostrando el árbol de switches hasta el puerto exacto donde está pinchado el cable.
+9. **Inspector de Puertos de un Switch (SNMPv2c)** — Lista todos los puertos de un switch (`ifAlias`, estado, velocidad, errores físicos RX/TX y vecinos LLDP/CDP) con filtro rápido de puertos `UP` o con errores.
+10. **Puertos TCP (Banners/TLS), Comparador DNS y Wake-on-LAN** — Escáner TCP con banners SSH/HTTP y certificados TLS, comparador de latencia DNS multi-servidor y envío de *Magic Packets* Wake-on-LAN.
 
 ---
 
-## Instalación y arranque rápido
+## Instalación y arranque rápido (Terminal)
 
 ### Requisitos
 - **Python 3.10 o superior**
@@ -23,66 +26,49 @@ Permite responder en segundos a las preguntas habituales cuando te conectas a un
   sudo apt install ethtool
   ```
 - En **Windows** (recomendado para captura pasiva LLDP/CDP y ARP L2):
-  - Instalar [Npcap](https://npcap.com/) (con la opción *WinPcap API-compatible Mode* marcada).
+  - Instalar [Npcap](https://npcap.com/) (con la opción *WinPcap API-compatible Mode*).
+
+### Ejecutar en Windows (CMD / PowerShell)
+Abre CMD o PowerShell (como **Administrador** si necesitas captura LLDP/CDP) y ejecuta:
+```bat
+run.bat
+```
 
 ### Ejecutar en Linux / macOS
 ```bash
 chmod +x run.sh
 ./run.sh
 ```
-> Para capturar tramas pasivas LLDP/CDP y ejecutar pruebas TDR de cable cortado con `ethtool`, ejecuta con privilegios:
-> ```bash
-> sudo ./run.sh
-> ```
-
-### Ejecutar en Windows
-Haz doble clic o abre una consola (como **Administrador** si quieres captura LLDP/CDP) y ejecuta:
-```bat
-run.bat
-```
+> Para escucha pasiva LLDP/CDP y pruebas TDR de cable cortado con `ethtool`, ejecuta con `sudo ./run.sh`.
 
 ### Arranque manual con Python
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # En Windows: .venv\Scripts\activate
 pip install -e .
-python -m the_other_side --host 127.0.0.1 --port 8765
+python -m the_other_side
 ```
 
-El panel se abrirá automáticamente en `http://127.0.0.1:8765`.
+> **Modo web opcional:** si en algún momento prefieres usar el panel web local clásico, instala los extras (`pip install -e ".[web]"`) y ejecuta `python -m the_other_side --web`.
 
 ---
 
-## Notas técnicas en campo
+## Exportación de informes (`.md` y `.txt`)
 
-1. **Test de cable cortado (TDR):**
-   - En **Linux**, si la tarjeta de red física (Intel `igb`/`e1000e`/`igc`, Realtek `r8169`, Marvell, etc.) y el kernel soportan PHY cable testing, `ethtool --cable-test` muestra por cada par (`1-2`, `3-6`, `4-5`, `7-8`) si está `OK`, `Open Circuit` (cortado) o en cortocircuito junto con la distancia aproximada al fallo en metros.
-   - En **Windows** o en adaptadores que no exponen TDR al SO, la herramienta analiza velocidad negociada, dúplex, contadores de error de trama y proporciona un diagnóstico heurístico inmediato.
-2. **Escucha LLDP / CDP:**
-   - Los switches envían anuncios LLDP cada ~30 segundos y CDP cada ~60 segundos. Si no aparece nada en 20s, selecciona la ventana de 35s o 62s.
-3. **Traza de saltos L2 por SNMP:**
-   - Desde la pestaña **LLDP/CDP**, cuando detectes el switch conectado a tu cable, pulsa **«Trazar L2 desde [IP] →»** para enviarlo directamente al trazador SNMP.
-   - Desde la tabla **ARP**, puedes pulsar **«Trazar L2»** en cualquier host descubierto para localizar en qué switch y puerto exacto está conectado.
+- Al finalizar **cualquier prueba**, la aplicación te preguntará directamente:
+  `¿Exportar este resultado? [m] Markdown (.md) / [t] Texto (.txt) / [Enter] Continuar`
+- También puedes pulsar **`E`** en el menú principal en cualquier momento para guardar **todos los resultados acumulados de la sesión** en un único archivo `.md` o `.txt` listo para adjuntar a un ticket.
 
 ---
 
 ## App nativa para Android (.apk en Kotlin)
 
-En la carpeta `android/` se incluye una aplicación nativa para **Android 8.0+ (API 26+)** construida con **Kotlin + Jetpack Compose** (sin depender de Termux ni root):
+En la carpeta `android/` se incluye una aplicación nativa para **Android 8.0+ (API 26+)** construida con **Kotlin + Jetpack Compose** (sin Termux ni root), con enlace USB-C Ethernet/Wi-Fi, escáner LAN `/24`, consulta MAC/OUI, Ping/MTR en vivo y traza SNMPv2c L2 entre switches.
 
-- **Enlace activo y escáner LAN `/24`**: detecta adaptadores **USB-C a Ethernet RJ-45** y Wi-Fi (`ConnectivityManager`), IP/subred, gateway, DNS, señal/velocidad y escanea equipos activos y puertos de infraestructura (`22`, `80`, `443`, `445`, `3389`, `8080`).
-- **Consulta MAC / OUI**: misma base integrada + caché local + consulta online automática (`maclookup.app` / `macvendors.com`), extracción por lotes pegando tablas de switch y detección de MACs aleatorias (LAA) y protocolos L2.
-- **Ping continuo con gráfica en vivo y Traceroute / MTR**: mide RTT, media, jitter y pérdida usando `/system/bin/ping` sin root.
-- **Traza de saltos L2 entre switches (SNMPv2c)**: cliente ASN.1/BER puro en Kotlin que sigue tablas MAC (`Q-BRIDGE-MIB` / `BRIDGE-MIB`) y vecinos `LLDP`/`CDP` hasta el puerto exacto donde está pinchado el cable.
-- **Compartir informe**: genera un informe Markdown y lo envía por el menú compartir nativo de Android (WhatsApp, correo, tickets, etc.).
-
-### Compilar o descargar el APK
-- **Desde GitHub Actions**: cada push en `android/` ejecuta los tests unitarios y publica el artefacto `TheOtherSide-android-debug-apk` listo para instalar en el móvil.
-- **En local (Android Studio o CLI)**:
+- **Desde GitHub Actions**: cada push en `android/` ejecuta los tests unitarios y publica el artefacto `TheOtherSide-android-debug-apk`.
+- **En local**:
   ```bash
-  cd android
-  gradle testDebugUnitTest assembleDebug
-  # APK generado en: android/app/build/outputs/apk/debug/app-debug.apk
+  cd android && gradle testDebugUnitTest assembleDebug
   ```
 
 ---
@@ -90,7 +76,7 @@ En la carpeta `android/` se incluye una aplicación nativa para **Android 8.0+ (
 ## Ejecutar pruebas automatizadas
 
 ```bash
-# Backend Python
+# Backend Python + CLI interactiva + Exportadores .md/.txt
 .venv/bin/pytest -v
 
 # App Android (Kotlin)
