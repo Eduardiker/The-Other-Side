@@ -38,11 +38,12 @@ jobs:
       - name: Smoke-test TheOtherSide.exe on Windows
         shell: pwsh
         run: |
-          $inputText = "4`n1`n00:1A:1E:44:21:0A`nn`n`n0`n"
+          $inputText = "3?`n4`n00:1A:1E:44:21:0A`nn`n`n0`n"
           $out = $inputText | .\dist\TheOtherSide.exe
           $joined = $out -join "`n"
           Write-Host $joined
           if ($joined -notmatch "THE OTHER SIDE") { throw "Falta el banner THE OTHER SIDE" }
+          if ($joined -notmatch "Npcap") { throw "No mostro ayuda contextual 3?" }
           if ($joined -notmatch "Aruba") { throw "No resolvio el OUI integrado de Aruba" }
 
       - name: Rename binary
@@ -77,9 +78,10 @@ jobs:
 
       - name: Smoke-test Linux binary
         run: |
-          OUT=$(printf "4\n1\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
+          OUT=$(printf "3?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
           echo "$OUT"
           echo "$OUT" | grep -q "THE OTHER SIDE"
+          echo "$OUT" | grep -q "Npcap"
           echo "$OUT" | grep -q "Aruba"
 
       - name: Rename binary

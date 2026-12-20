@@ -206,6 +206,57 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             "",
         ])
 
+    subnet = payload.get("subnet_calc")
+    if isinstance(subnet, dict) and subnet.get("cidr"):
+        lines.extend([
+            f"## Calculadora de Subred / CIDR (`{subnet.get('cidr')}`)",
+            "",
+            f"- **Red / Broadcast:** `{subnet.get('network')}` / `{subnet.get('broadcast')}`",
+            f"- **Máscara / Wildcard:** `{subnet.get('netmask')}` / `{subnet.get('wildcard')}`",
+            f"- **Rango útil:** `{subnet.get('first_usable')}` — `{subnet.get('last_usable')}` ({subnet.get('usable_hosts')} hosts · {subnet.get('scope')})",
+            "",
+        ])
+
+    http_tls = payload.get("http_tls")
+    if isinstance(http_tls, dict) and http_tls.get("url"):
+        lines.extend([
+            f"## Inspector HTTP / SSL-TLS (`{http_tls.get('url')}`)",
+            "",
+            f"- **IP / Estado:** `{http_tls.get('resolved_ip') or '—'}` · HTTP `{http_tls.get('status_code') or '—'}` ({http_tls.get('server') or '—'})",
+            f"- **Tiempos:** DNS {http_tls.get('dns_ms') or '—'} ms · TCP {http_tls.get('tcp_ms') or '—'} ms · TLS {http_tls.get('tls_ms') or '—'} ms · TTFB {http_tls.get('ttfb_ms') or '—'} ms",
+        ])
+        if http_tls.get("cert_cn") or http_tls.get("cert_not_after"):
+            lines.append(
+                f"- **Certificado TLS:** CN `{http_tls.get('cert_cn') or '—'}` · Emisor `{http_tls.get('cert_issuer') or '—'}` · Expira `{http_tls.get('cert_not_after') or '—'}` ({http_tls.get('cert_days_left')} días)"
+            )
+        lines.append("")
+
+    multi_ping = payload.get("multi_ping")
+    if isinstance(multi_ping, list) and multi_ping:
+        lines.extend([
+            "## Multi-Ping Simultáneo",
+            "",
+            "| Destino | Enviados | Recibidos | Pérdida | Media | Último |",
+            "|---|---|---|---|---|---|",
+        ])
+        for mp in multi_ping:
+            avg = f"{mp['avg_ms']} ms" if mp.get("avg_ms") is not None else "—"
+            last = f"{mp['last_ms']} ms" if mp.get("last_ms") is not None else "—"
+            lines.append(f"| `{mp.get('target')}` | {mp.get('sent')} | {mp.get('received')} | {mp.get('loss_pct')}% | {avg} | {last} |")
+        lines.append("")
+
+    link_flap = payload.get("link_flap")
+    if isinstance(link_flap, dict) and link_flap.get("events") is not None:
+        lines.extend([
+            f"## Monitor de Cable / Link-Flap (`{link_flap.get('interface')}`)",
+            "",
+            f"- **Duración:** {link_flap.get('duration_sec')} s · **Flaps (caídas):** {link_flap.get('flaps')} · **Nuevos errores RX/TX:** +{link_flap.get('delta_rx_errors', 0)}/+{link_flap.get('delta_tx_errors', 0)}",
+            "",
+        ])
+        for ev in link_flap.get("events") or []:
+            lines.append(f"- {ev}")
+        lines.append("")
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -357,6 +408,43 @@ def build_text_report(payload: dict[str, Any]) -> str:
         lines.append("[WAKE-ON-LAN]")
         lines.append(sub)
         lines.append(f"  {wol.get('message')}")
+        lines.append("")
+
+    subnet = payload.get("subnet_calc")
+    if isinstance(subnet, dict) and subnet.get("cidr"):
+        lines.append(f"[CALCULADORA CIDR -> {subnet.get('cidr')}]")
+        lines.append(sub)
+        lines.append(f"  Red / Broadcast : {subnet.get('network')} / {subnet.get('broadcast')}")
+        lines.append(f"  Mascara / Wildc : {subnet.get('netmask')} / {subnet.get('wildcard')}")
+        lines.append(f"  Rango util      : {subnet.get('first_usable')} - {subnet.get('last_usable')} ({subnet.get('usable_hosts')} hosts)")
+        lines.append("")
+
+    http_tls = payload.get("http_tls")
+    if isinstance(http_tls, dict) and http_tls.get("url"):
+        lines.append(f"[INSPECTOR HTTP/SSL -> {http_tls.get('url')}]")
+        lines.append(sub)
+        lines.append(f"  IP / HTTP : {http_tls.get('resolved_ip') or '-'} | HTTP {http_tls.get('status_code') or '-'} | Server: {http_tls.get('server') or '-'}")
+        lines.append(f"  Tiempos   : DNS {http_tls.get('dns_ms') or '-'}ms | TCP {http_tls.get('tcp_ms') or '-'}ms | TLS {http_tls.get('tls_ms') or '-'}ms | TTFB {http_tls.get('ttfb_ms') or '-'}ms")
+        if http_tls.get("cert_cn") or http_tls.get("cert_not_after"):
+            lines.append(f"  Cert TLS  : CN={http_tls.get('cert_cn') or '-'} | Emisor={http_tls.get('cert_issuer') or '-'} | Expira={http_tls.get('cert_not_after') or '-'} ({http_tls.get('cert_days_left')} dias)")
+        lines.append("")
+
+    multi_ping = payload.get("multi_ping")
+    if isinstance(multi_ping, list) and multi_ping:
+        lines.append("[MULTI-PING SIMULTANEO]")
+        lines.append(sub)
+        for mp in multi_ping:
+            avg = f"{mp['avg_ms']} ms" if mp.get("avg_ms") is not None else "-"
+            lines.append(f"  {str(mp.get('target')):18s} | Env:{mp.get('sent')} Rec:{mp.get('received')} Perd:{mp.get('loss_pct')}% | Med:{avg}")
+        lines.append("")
+
+    link_flap = payload.get("link_flap")
+    if isinstance(link_flap, dict) and link_flap.get("events") is not None:
+        lines.append(f"[MONITOR CABLE / LINK-FLAP -> {link_flap.get('interface')}]")
+        lines.append(sub)
+        lines.append(f"  Duracion: {link_flap.get('duration_sec')}s | Flaps: {link_flap.get('flaps')} | Nuevos Err RX/TX: +{link_flap.get('delta_rx_errors', 0)}/+{link_flap.get('delta_tx_errors', 0)}")
+        for ev in link_flap.get("events") or []:
+            lines.append(f"  * {ev}")
         lines.append("")
 
     return "\n".join(lines).strip() + "\n"

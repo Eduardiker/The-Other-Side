@@ -76,8 +76,8 @@ def test_markdown_and_text_reports_and_save(tmp_path: Path) -> None:
 def test_interactive_terminal_mac_lookup_and_txt_export(tmp_path: Path) -> None:
     export_file = tmp_path / "resultado_mac.txt"
     # Flujo simulado en stdin:
-    # 4 (MAC/OUI) -> 1 (Consultar) -> MAC -> n (offline) -> t (exportar .txt) -> ruta -> 0 (Salir)
-    scripted_input = f"4\n1\n00:1A:1E:44:21:0A\nn\nt\n{export_file}\n0\n"
+    # 3? (ayuda contextual) -> 4 (MAC/OUI) -> MAC -> n (offline) -> t (exportar .txt) -> ruta -> 0 (Salir)
+    scripted_input = f"3?\n4\n00:1A:1E:44:21:0A\nn\nt\n{export_file}\n0\n"
 
     proc = subprocess.run(
         [sys.executable, "-m", "the_other_side"],
@@ -88,6 +88,7 @@ def test_interactive_terminal_mac_lookup_and_txt_export(tmp_path: Path) -> None:
     )
     assert proc.returncode == 0, f"stderr: {proc.stderr}"
     assert "THE OTHER SIDE" in proc.stdout
+    assert "Ayuda" in proc.stdout and "Npcap" in proc.stdout
     assert "Aruba" in proc.stdout
     assert export_file.exists()
     content = export_file.read_text(encoding="utf-8")

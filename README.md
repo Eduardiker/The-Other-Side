@@ -2,19 +2,22 @@
 
 Herramienta multiplataforma (**Windows CMD / PowerShell y Linux**) de diagnóstico de red en campo **100% desde terminal** para técnicos de infraestructuras (más app nativa Android en `android/`).
 
-Al iniciarla te da la bienvenida, detecta automáticamente tu interfaz de red y gateway, y te ofrece un **menú interactivo numerado** para lanzar cualquier diagnóstico y **exportar tanto resultados individuales como la sesión completa a Markdown (`.md`) o texto plano (`.txt`)**:
+Al iniciarla te muestra un **menú compacto a 2 columnas** con tu interfaz activa y gateway, **ayuda contextual tipo Cisco (`?` o `<opción>?`, ej. `3?`, `11?`, `d?`)**, y **exportación directa a Markdown (`.md`) o texto plano (`.txt`)**:
 
-1. **Auto-Test 1-Clic del Punto de Red (estilo Fluke LinkRunner)** — Capa 1 (enlace/cable), IP y servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida externa / IP pública WAN.
-2. **Enlace físico y Test de Cable (TDR)** — Estado, velocidad, dúplex, errores RX/TX, mapa visual en consola de los 4 pares RJ-45 (T568B) y prueba **TDR por hardware** (`ethtool --cable-test` en Linux) con distancia aproximada al corte en metros.
-3. **¿Qué hay al otro lado del cable? (LLDP / CDP)** — Escucha pasiva en capa 2 para identificar switch, puerto, VLAN nativa/voz, PoE, plataforma e IP de gestión.
-4. **Consulta de MAC / Fabricante (OUI)** — Individual o por lotes (pegando salidas de switch), con base integrada, caché SQLite local, API online (`maclookup.app` / `macvendors.com`), detección de MACs aleatorias (LAA) / protocolos L2 y descarga de la tabla oficial completa del IEEE para trabajar **100% offline**.
-5. **Descubrir equipos en red local (ARP)** — Tabla ARP pasiva o escaneo activo de la subred local con fabricante y detección del gateway.
-6. **Monitor de Ping continuo en vivo** — RTT, mín/media/máx, jitter, pérdida y gráfica *sparkline* en tiempo real dentro de la propia terminal.
-7. **Traceroute / MTR (Saltos L3)** — Tabla salto a salto con pérdida, tiempos, jitter y MAC/fabricante del primer salto local.
-8. **Saltos L2 entre Switches (SNMPv2c)** — Cliente ASN.1/BER propio en Python que sigue una MAC o IP por `Q-BRIDGE-MIB`/`BRIDGE-MIB` y `LLDP-MIB`/`CISCO-CDP-MIB` mostrando el árbol de switches hasta el puerto exacto donde está pinchado el cable.
-9. **Inspector de Puertos de un Switch (SNMPv2c)** — Lista todos los puertos de un switch (`ifAlias`, estado, velocidad, errores físicos RX/TX y vecinos LLDP/CDP) con filtro rápido de puertos `UP` o con errores.
-10. **Puertos TCP (Banners/TLS), Comparador DNS y Wake-on-LAN** — Escáner TCP con banners SSH/HTTP y certificados TLS, comparador de latencia DNS multi-servidor y envío de *Magic Packets* Wake-on-LAN.
-11. **Centro de Descargas y Complementos (`[D]`)** — Mantiene el `.exe` ligero y permite descargar bajo demanda la **base completa IEEE OUI** (+37.000 fabricantes offline), el **catálogo IANA de puertos TCP**, el **instalador oficial de Npcap en Windows** (también ofrecido automáticamente en la opción 3) y comprobar/descargar **actualizaciones desde GitHub Releases**.
+1. **Auto-Test 1-Clic** — Capa 1 (enlace/cable), IP y servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida WAN/IP pública.
+2. **Enlace y Cable TDR** — Velocidad, dúplex, errores RX/TX, mapa visual de los 4 pares RJ-45 (T568B) y test **TDR por hardware** (`ethtool --cable-test` en Linux) con distancia al corte en metros.
+3. **LLDP / CDP (Switch)** — Escucha pasiva en capa 2 (switch, puerto, VLAN nativa/voz, PoE, plataforma e IP de gestión), con captura nativa sin Scapy.
+4. **Consulta MAC / OUI** — Individual o por lotes (pegando salidas de switch), con caché SQLite local, API online, detección LAA/L2 y descarga offline de la tabla IEEE.
+5. **Red local (ARP)** — Tabla ARP pasiva o escaneo activo `/24` con fabricante y detección de Gateway.
+6. **Ping y Multi-Ping** — Ping continuo con sparkline en vivo o **Multi-Ping simultáneo** contra hasta 8 objetivos (GW + DNS + Switch + `1.1.1.1`) para aislar cortes locales vs ISP.
+7. **Traceroute / MTR** — Saltos L3, tiempos, pérdida, jitter y MAC/fabricante del primer salto local.
+8. **Saltos L2 (SNMPv2c)** — Cliente ASN.1/BER propio que sigue una MAC/IP entre switches (`Q-BRIDGE`/`BRIDGE` + `LLDP`/`CDP`) hasta el puerto exacto.
+9. **Puertos Switch (SNMPv2c)** — Lista todos los puertos (`ifAlias`, estado, velocidad, errores RX/TX y vecinos) con filtros *Solo UP* y *Solo errores*.
+10. **Escáner Puertos TCP** — Perfiles de infraestructura/comunes/personalizado con captura de banners SSH/HTTP y certificados TLS.
+11. **DNS y Calculadora Subredes (CIDR)** — Comparador de latencia DNS multi-servidor + calculadora de red, broadcast, máscara, **wildcard (ACL/OSPF)** y división en subredes.
+12. **HTTP / SSL y Wake-on-LAN** — Tiempos DNS/TCP/TLS/TTFB, inspección de certificados SSL (**días hasta caducidad**, emisor, SANs) y envío de *Magic Packets* Wake-on-LAN.
+13. **Monitor Cable / Flaps** — Vigila la interfaz cada 0,5 s registrando caídas UP/DOWN, bajadas de velocidad e incrementos de errores RX/TX mientras pruebas un latiguillo o roseta.
+- **`[D]` Complementos y Descargas** — Descarga bajo demanda la base IEEE OUI (+37.000 MACs), el catálogo de puertos TCP IANA, el instalador oficial de Npcap en Windows y actualizaciones desde GitHub Releases.
 
 ---
 
