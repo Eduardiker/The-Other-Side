@@ -14,6 +14,7 @@ Al iniciarla te da la bienvenida, detecta automáticamente tu interfaz de red y 
 8. **Saltos L2 entre Switches (SNMPv2c)** — Cliente ASN.1/BER propio en Python que sigue una MAC o IP por `Q-BRIDGE-MIB`/`BRIDGE-MIB` y `LLDP-MIB`/`CISCO-CDP-MIB` mostrando el árbol de switches hasta el puerto exacto donde está pinchado el cable.
 9. **Inspector de Puertos de un Switch (SNMPv2c)** — Lista todos los puertos de un switch (`ifAlias`, estado, velocidad, errores físicos RX/TX y vecinos LLDP/CDP) con filtro rápido de puertos `UP` o con errores.
 10. **Puertos TCP (Banners/TLS), Comparador DNS y Wake-on-LAN** — Escáner TCP con banners SSH/HTTP y certificados TLS, comparador de latencia DNS multi-servidor y envío de *Magic Packets* Wake-on-LAN.
+11. **Centro de Descargas y Complementos (`[D]`)** — Mantiene el `.exe` ligero y permite descargar bajo demanda la **base completa IEEE OUI** (+37.000 fabricantes offline), el **catálogo IANA de puertos TCP**, el **instalador oficial de Npcap en Windows** (también ofrecido automáticamente en la opción 3) y comprobar/descargar **actualizaciones desde GitHub Releases**.
 
 ---
 

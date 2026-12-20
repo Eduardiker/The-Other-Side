@@ -74,16 +74,10 @@ class TracerouteRequest(BaseModel):
 
 
 def _detect_capabilities() -> dict[str, bool]:
-    scapy_available = False
-    try:
-        import scapy  # noqa: F401
-
-        scapy_available = True
-    except Exception:
-        scapy_available = False
+    from the_other_side.services.l2_capture import is_l2_capture_ready
 
     return {
-        "scapy": scapy_available,
+        "native_l2": is_l2_capture_ready(),
         "ethtool": bool(shutil.which("ethtool")),
         "lldpctl": bool(shutil.which("lldpctl")),
         "ping": bool(shutil.which("ping")),

@@ -190,6 +190,9 @@ async def scan_tcp_ports(req: PortScanRequest) -> PortScanResponse:
     else:
         ports = PROFILE_INFRA_PORTS
 
+    from the_other_side.services.addons import load_iana_ports_cache
+
+    iana_ports = load_iana_ports_cache()
     sem = asyncio.Semaphore(48)
 
     async def _check_one(port: int) -> OpenPortInfo | None:
@@ -218,9 +221,10 @@ async def scan_tcp_ports(req: PortScanRequest) -> PortScanResponse:
                 else:
                     banner, http_title = await _grab_banner(resolved_ip, port, clean_target, req.timeout_sec)
 
+            service_name = KNOWN_SERVICES.get(port) or iana_ports.get(port) or f"TCP/{port}"
             return OpenPortInfo(
                 port=port,
-                service=KNOWN_SERVICES.get(port, f"TCP/{port}"),
+                service=service_name,
                 rtt_ms=rtt_ms,
                 banner=banner,
                 http_title=http_title,

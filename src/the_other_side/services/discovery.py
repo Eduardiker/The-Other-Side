@@ -426,49 +426,55 @@ async def listen_lldp_cdp(interface: str, duration_sec: float = 15.0) -> Neighbo
     for nb in _read_lldpctl_neighbors(interface):
         found[(nb.protocol, nb.source_mac, nb.port_id)] = nb
 
-    # 2) Captura pasiva en vivo con Scapy (en un hilo aparte para no bloquear FastAPI)
-    capture_method = "scapy"
+    # 2) Captura pasiva nativa (Linux AF_PACKET o Windows Npcap vía ctypes — sin Scapy)
+    from the_other_side.services.l2_capture import capture_lldp_cdp_frames
 
-    def _sniff_blocking() -> list[LinkNeighbor]:
-        from scapy.all import sniff  # type: ignore[import-untyped]
+    capture_method = "native_l2"
+    nics = {n.name: n for n in list_interfaces()}
+    iface_ipv4s = set(nics[interface].ipv4) if interface in nics else set()
 
+    def _sniff_blocking() -> tuple[str, list[LinkNeighbor]]:
         captured: list[LinkNeighbor] = []
 
-        def _handle(pkt: object) -> None:
-            raw_bytes = bytes(pkt)  # type: ignore[arg-type]
+        def _handle(raw_bytes: bytes) -> None:
             neighbor = parse_raw_ethernet_frame(raw_bytes, interface)
             if neighbor:
                 captured.append(neighbor)
 
-        sniff(
-            iface=interface,
-            filter="ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc",
-            prn=_handle,
-            store=False,
-            timeout=duration_sec,
+        used = capture_lldp_cdp_frames(
+            interface=interface,
+            duration_sec=duration_sec,
+            on_frame=_handle,
+            interface_ipv4s=iface_ipv4s,
         )
-        return captured
+        return used, captured
 
     try:
-        sniffed = await asyncio.to_thread(_sniff_blocking)
+        capture_method, sniffed = await asyncio.to_thread(_sniff_blocking)
         for nb in sniffed:
-            # Enriquecer fabricante online si no estaba en caché
             if nb.source_mac:
                 res = await mac_oui_service.lookup(nb.source_mac, allow_online=True)
                 nb.source_vendor = res.vendor
             found[(nb.protocol, nb.source_mac, nb.port_id)] = nb
+    except FileNotFoundError as exc:
+        capture_method = "lldpctl_only" if found else "npcap_missing"
+        if "NPCAP_MISSING" in str(exc):
+            warnings.append(
+                "Npcap no está instalado en Windows. Puedes descargarlo e instalarlo desde el menú "
+                "[D] Descargar complementos (o desde npcap.com)."
+            )
+        else:
+            warnings.append(f"No se pudo abrir la captura en '{interface}': {exc}")
     except PermissionError:
         capture_method = "lldpctl_only" if found else "unavailable"
         warnings.append(
-            "Se requieren permisos de administrador (Linux: `sudo ./run.sh` / Windows: Administrador + Npcap) "
+            "Se requieren permisos de administrador (Linux: sudo / Windows: Ejecutar como Administrador) "
             "para capturar tramas LLDP y CDP en crudo."
         )
     except Exception as exc:
         capture_method = "lldpctl_only" if found else "unavailable"
         msg = str(exc)
-        if "winpcap" in msg.lower() or "npcap" in msg.lower():
-            warnings.append("Npcap no está instalado en Windows. Instálalo desde npcap.com para capturar LLDP/CDP.")
-        elif "operation not permitted" in msg.lower() or "permission" in msg.lower():
+        if "operation not permitted" in msg.lower() or "permission" in msg.lower():
             warnings.append("Permisos insuficientes para abrir socket raw L2. Ejecuta con privilegios elevados.")
         else:
             warnings.append(f"No se pudo capturar en '{interface}': {msg}")
@@ -601,34 +607,8 @@ async def scan_arp_neighbors(
     raw_rows: list[dict[str, str | None]] = []
 
     if active_scan and subnet_str:
-        # Intento 1: Scapy ARP request (L2 directo, rapidísimo y exacto si hay permisos)
-        scapy_ok = False
-        try:
-            def _scapy_arp() -> list[dict[str, str | None]]:
-                from scapy.all import ARP, Ether, srp  # type: ignore[import-untyped]
-
-                ans, _ = srp(
-                    Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet_str),
-                    iface=interface,
-                    timeout=2.0,
-                    verbose=False,
-                )
-                return [
-                    {"ip": rcv.psrc, "mac": rcv.hwsrc, "interface": interface, "state": "REACHABLE"}
-                    for _, rcv in ans
-                ]
-
-            raw_rows = await asyncio.to_thread(_scapy_arp)
-            scapy_ok = True
-            method = "scapy_arp"
-        except Exception:
-            scapy_ok = False
-
-        # Intento 2: Fallback sin root (forzar ARP del kernel + leer tabla ARP del SO)
-        if not scapy_ok:
-            await _active_subnet_poke(subnet_str)
-            method = "kernel_poke_arp"
-            warnings.append("Escaneo activo realizado en modo sin privilegios (consulta ARP del kernel).")
+        await _active_subnet_poke(subnet_str)
+        method = "kernel_poke_arp"
 
     os_rows = _read_os_arp_table(interface)
     merged: dict[str, dict[str, str | None]] = {}

@@ -10,10 +10,9 @@ import socket
 import subprocess
 import time
 
-import httpx
-
 from the_other_side.models import AutoTestResponse, AutoTestStep
 from the_other_side.services.discovery import _read_os_arp_table
+from the_other_side.services.http_utils import http_get_text
 from the_other_side.services.interfaces import list_interfaces
 from the_other_side.services.latency import ping_once
 from the_other_side.services.mac_oui import mac_oui_service, normalize_mac
@@ -120,12 +119,11 @@ async def _tcp_connect_ms(host: str, port: int, timeout: float = 2.5) -> tuple[b
 
 async def _fetch_public_ip() -> str | None:
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(2.5)) as client:
-            resp = await client.get("https://api.ipify.org")
-            if resp.status_code == 200:
-                ip = resp.text.strip()
-                if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
-                    return ip
+        status, text = await http_get_text("https://api.ipify.org", timeout=2.5)
+        if status == 200:
+            ip = text.strip()
+            if re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip):
+                return ip
     except Exception:
         pass
     return None

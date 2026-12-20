@@ -186,6 +186,7 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
     menu.add_row("10", "Puertos TCP, DNS y Wake-on-LAN", "Escáner TCP + banners/TLS, comparador DNS y Magic Packet")
     menu.add_section()
     menu.add_row("C", "Cambiar interfaz de red activa", f"Actual: {session.selected_interface or 'N/D'}")
+    menu.add_row("D", "Descargar complementos y bases offline", "Base IEEE MACs, Npcap (Windows) / ethtool, puertos IANA, actualizar")
     menu.add_row("E", "Exportar informe completo de sesión", f"Guardar resultados acumulados ({len(session.results)} bloque/s) en .md o .txt")
     menu.add_row("0", "Salir", "Cerrar The Other Side")
 
@@ -346,6 +347,20 @@ async def _action_lldp_cdp(console: Console, session: TerminalSession) -> None:
 
     for w in res.warnings:
         console.print(f"[yellow]Aviso:[/yellow] {w}")
+
+    if res.capture_method == "npcap_missing":
+        ans = Prompt.ask(
+            "¿Quieres descargar y abrir el instalador oficial de Npcap ahora mismo? (s/n)",
+            default="s",
+        ).strip().lower()
+        if ans in ("s", "si", "sí", "y", "yes"):
+            from the_other_side.services.addons import download_and_launch_npcap
+
+            with console.status("[cyan]Descargando instalador oficial de Npcap...[/cyan]"):
+                dl = await download_and_launch_npcap(launch=True)
+            col = "green" if dl["downloaded"] else "yellow"
+            console.print(f"[{col}]{dl['message']}[/{col}]")
+        return
 
     if not res.neighbors:
         console.print("[dim]No se capturaron anuncios LLDP ni CDP en la ventana seleccionada.[/dim]")
@@ -840,6 +855,124 @@ def _action_export_session(console: Console, session: TerminalSession) -> None:
         console.print(f"[bold red]Error guardando informe:[/bold red] {exc}")
 
 
+async def _action_addons_center(console: Console, session: TerminalSession) -> None:
+    """Centro de descargas de complementos y bases offline bajo demanda."""
+    from the_other_side.services.addons import (
+        check_latest_github_release,
+        download_and_launch_npcap,
+        download_release_asset,
+        get_addons_status,
+        sync_iana_ports_database,
+    )
+
+    while True:
+        st = get_addons_status()
+        is_win = st["os_name"].lower() == "windows"
+        is_lin = st["os_name"].lower() == "linux"
+
+        tbl = Table(
+            title="Centro de Descargas y Complementos (bajo demanda)",
+            box=box.ROUNDED,
+            border_style="cyan",
+            expand=True,
+        )
+        tbl.add_column("Opción", style="bold yellow", width=8, justify="center")
+        tbl.add_column("Complemento", style="bold", width=34)
+        tbl.add_column("Estado actual", width=26)
+        tbl.add_column("Para qué sirve", style="dim")
+
+        oui_st = (
+            f"[green]Offline completa ({st['oui_cached_count']} caché)[/green]"
+            if st["oui_cached_count"] > 500
+            else f"[yellow]Básica ({st['oui_builtin_count']} integrados)[/yellow]"
+        )
+        tbl.add_row("1", "Base oficial IEEE OUI (MACs)", oui_st, "+37.000 fabricantes de red 100% sin internet")
+
+        iana_st = (
+            f"[green]Instalada ({st['iana_ports_count']} puertos)[/green]"
+            if st["iana_ports_count"] > 0
+            else "[yellow]Solo 35 puertos básicos[/yellow]"
+        )
+        tbl.add_row("2", "Catálogo de puertos TCP (IANA)", iana_st, "Miles de nombres de servicios offline en escáner TCP")
+
+        if is_win:
+            np_st = "[green]Instalado (wpcap.dll)[/green]" if st["npcap_installed"] else "[red]No instalado[/red]"
+            tbl.add_row("3", "Driver Npcap para Windows", np_st, "Habilita escucha pasiva LLDP y CDP en el cable")
+        elif is_lin:
+            eth_st = "[green]ethtool OK[/green]" if st["ethtool_installed"] else "[red]Falta ethtool[/red]"
+            lldp_st = " · [green]lldpctl OK[/green]" if st["lldpctl_installed"] else ""
+            tbl.add_row("3", "Utilidades Linux (ethtool/lldpd)", f"{eth_st}{lldp_st}", "Habilita test físico TDR de cable cortado")
+        else:
+            tbl.add_row("3", "Driver L2 del sistema", "[dim]N/A[/dim]", "Solo aplica a Windows/Linux")
+
+        tbl.add_row("4", "Comprobar actualización (.exe)", f"[cyan]Actual: v{__version__}[/cyan]", "Busca y descarga la última versión desde GitHub")
+        tbl.add_row("0", "Volver al menú principal", "", "")
+
+        console.print()
+        console.print(tbl)
+        console.print(f"[dim]Carpeta de caché local: {st['cache_dir']}[/dim]")
+
+        choice = Prompt.ask("Elige complemento a descargar", choices=["0", "1", "2", "3", "4"], default="0")
+        if choice == "0":
+            break
+        elif choice == "1":
+            with console.status("[cyan]Descargando tabla oficial IEEE MA-L (oui.csv)...[/cyan]"):
+                try:
+                    info = await mac_oui_service.sync_ieee_oui_database()
+                    console.print(
+                        f"[bold green]Base IEEE OUI instalada:[/bold green] {info['imported']} fabricantes guardados offline."
+                    )
+                except Exception as exc:
+                    console.print(f"[bold red]Error descargando base IEEE:[/bold red] {exc}")
+        elif choice == "2":
+            with console.status("[cyan]Descargando catálogo oficial IANA de puertos TCP...[/cyan]"):
+                try:
+                    info = await sync_iana_ports_database()
+                    console.print(
+                        f"[bold green]Base IANA instalada:[/bold green] {info['imported']} puertos TCP guardados en {info['path']}"
+                    )
+                except Exception as exc:
+                    console.print(f"[bold red]Error descargando puertos IANA:[/bold red] {exc}")
+        elif choice == "3":
+            if is_win:
+                with console.status("[cyan]Descargando instalador oficial de Npcap desde npcap.com...[/cyan]"):
+                    try:
+                        dl = await download_and_launch_npcap(launch=True)
+                        col = "green" if dl["downloaded"] else "yellow"
+                        console.print(f"[{col}]{dl['message']}[/{col}]")
+                    except Exception as exc:
+                        console.print(f"[bold red]Error descargando Npcap:[/bold red] {exc}")
+            elif is_lin:
+                console.print(
+                    "[cyan]Para habilitar TDR de cable cortado y demonio LLDP en Debian/Ubuntu ejecuta:[/cyan]\n"
+                    "  [bold]sudo apt update && sudo apt install -y ethtool lldpd[/bold]"
+                )
+        elif choice == "4":
+            with console.status("[cyan]Consultando última Release en GitHub...[/cyan]"):
+                try:
+                    rel = await check_latest_github_release()
+                except Exception as exc:
+                    console.print(f"[bold red]No se pudo consultar GitHub Releases:[/bold red] {exc}")
+                    continue
+
+            console.print(
+                f"Versión instalada: [bold]{rel['current_version']}[/bold]  |  "
+                f"Última en GitHub: [bold green]{rel['latest_tag'] or 'N/D'}[/bold green]  ({rel['release_url']})"
+            )
+            if rel.get("asset_url") and rel.get("asset_name"):
+                mb = f"{rel['asset_size'] / (1024 * 1024):.1f} MB" if rel.get("asset_size") else ""
+                ans = Prompt.ask(
+                    f"¿Descargar {rel['asset_name']} ({mb}) en esta carpeta? (s/n)",
+                    default="n",
+                ).strip().lower()
+                if ans in ("s", "si", "sí", "y", "yes"):
+                    with console.status(f"[cyan]Descargando {rel['asset_name']}...[/cyan]"):
+                        saved = await download_release_asset(rel["asset_url"], rel["asset_name"])
+                    console.print(f"[bold green]Descargado en:[/bold green] {saved}")
+            else:
+                console.print("[dim]No se encontró un binario compatible en la última release.[/dim]")
+
+
 # ---------------------------------------------------------------------------
 # Bucle interactivo principal
 # ---------------------------------------------------------------------------
@@ -887,10 +1020,12 @@ async def run_interactive_cli(console: Console | None = None) -> None:
                 await _action_tools_submenu(con, session)
             elif option == "c":
                 _action_switch_interface(con, session)
+            elif option == "d":
+                await _action_addons_center(con, session)
             elif option == "e":
                 _action_export_session(con, session)
             else:
-                con.print("[yellow]Opción no reconocida. Elige un número del 1 al 10, C, E o 0.[/yellow]")
+                con.print("[yellow]Opción no reconocida. Elige un número del 1 al 10, C, D, E o 0.[/yellow]")
         except (KeyboardInterrupt, asyncio.CancelledError):
             con.print("\n[yellow]Operación cancelada. Volviendo al menú principal.[/yellow]")
         except Exception as exc:

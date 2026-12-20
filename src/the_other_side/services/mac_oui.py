@@ -11,10 +11,9 @@ import sqlite3
 import time
 from pathlib import Path
 
-import httpx
-
 from the_other_side.config import BUILTIN_OUI_PATH, HTTP_TIMEOUT_SECONDS, get_oui_db_path
 from the_other_side.models import MacLookupResult
+from the_other_side.services.http_utils import http_get_json, http_get_text
 
 MAC_HEX_RE = re.compile(r"[^0-9A-Fa-f]")
 
@@ -154,29 +153,31 @@ class MacOuiService:
 
     async def _query_online(self, mac: str, oui_prefix: str) -> str | None:
         """Consulta el fabricante en APIs públicas de OUI con fallback."""
-        headers = {"User-Agent": "The-Other-Side-NetDiag/0.1"}
-        timeout = httpx.Timeout(HTTP_TIMEOUT_SECONDS)
-        async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True) as client:
-            # 1) api.maclookup.app (JSON estructurado, sin API key para consultas moderadas)
-            try:
-                resp = await client.get(f"https://api.maclookup.app/v2/macs/{oui_prefix}")
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    company = (payload.get("company") or "").strip()
-                    if payload.get("found") and company:
-                        return company
-            except Exception:
-                pass
+        # 1) api.maclookup.app (JSON estructurado, sin API key para consultas moderadas)
+        try:
+            status, payload = await http_get_json(
+                f"https://api.maclookup.app/v2/macs/{oui_prefix}",
+                timeout=HTTP_TIMEOUT_SECONDS,
+            )
+            if status == 200 and isinstance(payload, dict):
+                company = (payload.get("company") or "").strip()
+                if payload.get("found") and company:
+                    return company
+        except Exception:
+            pass
 
-            # 2) Fallback: api.macvendors.com (texto plano)
-            try:
-                resp = await client.get(f"https://api.macvendors.com/{mac}")
-                if resp.status_code == 200:
-                    vendor = resp.text.strip()
-                    if vendor and "errors" not in vendor.lower() and "not found" not in vendor.lower():
-                        return vendor
-            except Exception:
-                pass
+        # 2) Fallback: api.macvendors.com (texto plano)
+        try:
+            status, text = await http_get_text(
+                f"https://api.macvendors.com/{mac}",
+                timeout=HTTP_TIMEOUT_SECONDS,
+            )
+            if status == 200:
+                vendor = text.strip()
+                if vendor and "errors" not in vendor.lower() and "not found" not in vendor.lower():
+                    return vendor
+        except Exception:
+            pass
 
         return None
 
@@ -298,13 +299,9 @@ class MacOuiService:
     async def sync_ieee_oui_database(self) -> dict[str, int | str]:
         """Descarga la tabla oficial MA-L (OUI) del IEEE y la guarda en SQLite para uso 100% offline."""
         url = "https://standards-oui.ieee.org/oui/oui.csv"
-        timeout = httpx.Timeout(30.0)
-        headers = {"User-Agent": "The-Other-Side-NetDiag/0.1"}
-
-        async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
-            text = resp.text
+        status, text = await http_get_text(url, timeout=35.0)
+        if status != 200:
+            raise RuntimeError(f"IEEE devolvió HTTP {status}")
 
         reader = csv.DictReader(io.StringIO(text))
         rows: list[tuple[str, str, str, float]] = []
