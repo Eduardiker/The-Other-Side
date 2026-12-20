@@ -1,11 +1,22 @@
-"""Configuración global de rutas, caché y tiempos de espera."""
+"""Configuración global de rutas, caché y tiempos de espera (compatible con PyInstaller)."""
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
-PACKAGE_DIR = Path(__file__).resolve().parent
+
+def _resolve_package_dir() -> Path:
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "the_other_side"
+        if bundled.exists():
+            return bundled
+    return Path(__file__).resolve().parent
+
+
+PACKAGE_DIR = _resolve_package_dir()
 DATA_DIR = PACKAGE_DIR / "data"
 WEB_DIR = PACKAGE_DIR / "web"
 BUILTIN_OUI_PATH = DATA_DIR / "oui_builtin.json"

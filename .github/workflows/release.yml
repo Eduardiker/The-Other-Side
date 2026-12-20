@@ -1,0 +1,144 @@
+name: Release Binaries (Windows .exe & Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag de la release (ej. v0.1)'
+        required: true
+        default: 'v0.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    name: Build Windows .exe (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install . pyinstaller
+
+      - name: Build TheOtherSide.exe
+        run: python packaging/build_binary.py
+
+      - name: Smoke-test TheOtherSide.exe on Windows
+        shell: pwsh
+        run: |
+          $inputText = "4`n1`n00:1A:1E:44:21:0A`nn`n`n0`n"
+          $out = $inputText | .\dist\TheOtherSide.exe
+          $joined = $out -join "`n"
+          Write-Host $joined
+          if ($joined -notmatch "THE OTHER SIDE") { throw "Falta el banner THE OTHER SIDE" }
+          if ($joined -notmatch "Aruba") { throw "No resolvio el OUI integrado de Aruba" }
+
+      - name: Rename binary
+        shell: pwsh
+        run: Move-Item -Force dist\TheOtherSide.exe dist\TheOtherSide-windows-x64.exe
+
+      - name: Upload Windows .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/TheOtherSide-windows-x64.exe
+
+  build-linux-bin:
+    name: Build Linux binary (x64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install . pyinstaller
+
+      - name: Build Linux binary
+        run: python packaging/build_binary.py
+
+      - name: Smoke-test Linux binary
+        run: |
+          OUT=$(printf "4\n1\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
+          echo "$OUT"
+          echo "$OUT" | grep -q "THE OTHER SIDE"
+          echo "$OUT" | grep -q "Aruba"
+
+      - name: Rename binary
+        run: mv dist/TheOtherSide dist/TheOtherSide-linux-x64
+
+      - name: Upload Linux binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bin
+          path: dist/TheOtherSide-linux-x64
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows-exe, build-linux-bin]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          chmod +x release-assets/TheOtherSide-linux-x64
+          NOTES=$(cat <<'EOF'
+          ## The Other Side — Versión de campo (Terminal interactiva)
+
+          Ejecutable portable **sin necesidad de instalar Python**.
+
+          ### Descargas incluidas
+          - **`TheOtherSide-windows-x64.exe`** — Portable para Windows (CMD / PowerShell). Haz doble clic o ejecútalo desde CMD (*Ejecutar como Administrador* + [Npcap](https://npcap.com/) recomendado para escucha pasiva LLDP/CDP).
+          - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64` para LLDP/CDP y test TDR con `ethtool`).
+
+          ### Funciones incluidas
+          1. **Auto-Test 1-Clic del Punto de Red** (Capa 1 + IP/DHCP + Gateway/MAC + DNS + Salida WAN)
+          2. **Enlace físico y Test de Cable (TDR)** con mapa visual de los 4 pares RJ-45
+          3. **Escucha pasiva LLDP / CDP** (switch, puerto, VLAN, PoE, IP de gestión)
+          4. **Consulta de MAC / OUI** (online + caché SQLite local + descarga offline IEEE)
+          5. **Descubrimiento ARP** (tabla pasiva y escaneo activo de subred)
+          6. **Monitor de Ping continuo en vivo** (RTT, jitter, pérdida y sparkline)
+          7. **Traceroute / MTR** con MAC/fabricante del primer salto
+          8. **Traza de saltos L2 entre switches (SNMPv2c)** hasta el puerto final
+          9. **Inspector completo de puertos de switch (SNMPv2c)** (`ifAlias`, estado, errores y vecinos)
+          10. **Escáner de puertos TCP (banners/TLS), Comparador DNS y Wake-on-LAN**
+          11. **Exportación directa a `.md` o `.txt`** tras cada prueba o para toda la sesión
+          EOF
+          )
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --clobber
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --title "The Other Side $TAG_NAME" \
+              --notes "$NOTES"
+          fi

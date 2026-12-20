@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import threading
 import time
@@ -10,6 +11,26 @@ import webbrowser
 
 from the_other_side.cli import start_terminal_app
 from the_other_side.config import DEFAULT_HOST, DEFAULT_PORT
+
+
+def _configure_console_utf8() -> None:
+    """Asegura salida UTF-8 y título limpio en Windows CMD al abrir el .exe con doble clic."""
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.SetConsoleOutputCP(65001)
+            kernel32.SetConsoleCP(65001)
+            kernel32.SetConsoleTitleW("The Other Side - Diagnostico de Red")
+        except Exception:
+            pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 def _open_browser_later(url: str) -> None:
@@ -21,6 +42,8 @@ def _open_browser_later(url: str) -> None:
 
 
 def main() -> None:
+    _configure_console_utf8()
+
     parser = argparse.ArgumentParser(
         prog="the-other-side",
         description=(
@@ -55,7 +78,16 @@ def main() -> None:
         return
 
     # Modo por defecto: 100% terminal interactiva (CMD / PowerShell / bash)
-    start_terminal_app()
+    try:
+        start_terminal_app()
+    except Exception as exc:
+        print(f"\nError inesperado al ejecutar The Other Side: {exc}", file=sys.stderr)
+        if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
+            try:
+                input("\nPulsa Enter para cerrar...")
+            except EOFError:
+                pass
+        sys.exit(1)
 
 
 if __name__ == "__main__":
