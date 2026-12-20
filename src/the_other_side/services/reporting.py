@@ -257,6 +257,88 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             lines.append(f"- {ev}")
         lines.append("")
 
+    sec_host = payload.get("security_host_audit")
+    if isinstance(sec_host, dict) and sec_host.get("target"):
+        cnt = sec_host.get("counts") or {}
+        lines.extend([
+            f"## Auditoría de Exposición — `{sec_host.get('target')}` ({sec_host.get('resolved_ip') or 'N/D'})",
+            "",
+            f"- **Riesgo global:** `{sec_host.get('overall_risk', 'N/D')}` (Puntuación: {sec_host.get('risk_score', 0)}/100)",
+            f"- **Resumen:** Críticos `{cnt.get('CRITICO', 0)}` · Altos `{cnt.get('ALTO', 0)}` · Medios `{cnt.get('MEDIO', 0)}` · Bajos `{cnt.get('BAJO', 0)}` · Info `{cnt.get('INFO', 0)}`",
+            "",
+        ])
+        sec_findings = sec_host.get("findings") or []
+        if sec_findings:
+            lines.extend([
+                "| Puerto | Servicio | Severidad | Evidencia | Recomendación defensiva |",
+                "|---|---|---|---|---|",
+            ])
+            for f in sec_findings:
+                ev = (f.get("evidence") or "—").replace("|", "/")
+                rem = (f.get("remediation") or "—").replace("|", "/")
+                lines.append(
+                    f"| `{f.get('port')}/{str(f.get('protocol', 'TCP')).lower()}` | {f.get('service')} | **{f.get('severity')}** | {ev} | {rem} |"
+                )
+            lines.append("")
+        else:
+            lines.append("- No se detectaron puertos de riesgo ni comunidades SNMP por defecto.")
+            lines.append("")
+
+    sec_lan = payload.get("security_lan_audit")
+    if isinstance(sec_lan, dict) and sec_lan.get("scope"):
+        cnt = sec_lan.get("counts") or {}
+        lines.extend([
+            f"## Auditoría de Exposición en Red Local (`{sec_lan.get('scope')}`)",
+            "",
+            f"- **Equipos analizados:** {sec_lan.get('hosts_checked', 0)} · **Equipos con hallazgos:** {sec_lan.get('hosts_with_findings', 0)}",
+            f"- **Hallazgos totales:** Críticos `{cnt.get('CRITICO', 0)}` · Altos `{cnt.get('ALTO', 0)}` · Medios `{cnt.get('MEDIO', 0)}` · Bajos `{cnt.get('BAJO', 0)}`",
+            "",
+        ])
+        hosts_list = sec_lan.get("hosts") or []
+        if hosts_list:
+            lines.extend([
+                "| IP | Riesgo | Score | Fabricante / MAC | Servicios detectados |",
+                "|---|---|---|---|---|",
+            ])
+            for h in hosts_list:
+                svcs = ", ".join(
+                    f"{f.get('service')}({f.get('port')}/{str(f.get('protocol', 'tcp')).lower()})"
+                    for f in (h.get("findings") or [])[:6]
+                )
+                ident = " · ".join(x for x in (h.get("vendor"), h.get("mac")) if x) or "—"
+                lines.append(
+                    f"| `{h.get('resolved_ip') or h.get('target')}` | **{h.get('overall_risk')}** | {h.get('risk_score')}/100 | {ident} | {svcs} |"
+                )
+            lines.append("")
+        else:
+            lines.append("- Ningún equipo analizado expuso servicios de riesgo.")
+            lines.append("")
+
+    sec_snmp = payload.get("security_snmp_audit")
+    if isinstance(sec_snmp, dict) and sec_snmp.get("checked_count") is not None:
+        lines.extend([
+            "## Comprobación de Comunidades SNMP por Defecto (`public` / `private`)",
+            "",
+            f"- **Equipos comprobados:** {sec_snmp.get('checked_count', 0)} · **Vulnerables:** {sec_snmp.get('vulnerable_count', 0)}",
+            "",
+        ])
+        hits = sec_snmp.get("hits") or []
+        if hits:
+            lines.extend([
+                "| Equipo | Comunidad | Severidad | sysName / Descripción | Recomendación |",
+                "|---|---|---|---|---|",
+            ])
+            for hit in hits:
+                ident = " · ".join(x for x in (hit.get("sys_name"), hit.get("sys_descr")) if x) or "—"
+                ident = ident.replace("|", "/")[:90]
+                lines.append(
+                    f"| `{hit.get('host')}` | `{hit.get('community')}` | **{hit.get('severity')}** | {ident} | {hit.get('remediation')} |"
+                )
+            lines.append("")
+        else:
+            lines.append("- Ningún equipo respondió a las comunidades SNMP por defecto (`public`/`private`).")
+            lines.append("")
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -445,6 +527,65 @@ def build_text_report(payload: dict[str, Any]) -> str:
         lines.append(f"  Duracion: {link_flap.get('duration_sec')}s | Flaps: {link_flap.get('flaps')} | Nuevos Err RX/TX: +{link_flap.get('delta_rx_errors', 0)}/+{link_flap.get('delta_tx_errors', 0)}")
         for ev in link_flap.get("events") or []:
             lines.append(f"  * {ev}")
+        lines.append("")
+
+    sec_host = payload.get("security_host_audit")
+    if isinstance(sec_host, dict) and sec_host.get("target"):
+        cnt = sec_host.get("counts") or {}
+        lines.append(f"[AUDITORIA DE EXPOSICION -> {sec_host.get('target')} ({sec_host.get('resolved_ip') or 'N/D'})]")
+        lines.append(sub)
+        lines.append(
+            f"  Riesgo: {sec_host.get('overall_risk', 'N/D')} ({sec_host.get('risk_score', 0)}/100) | "
+            f"CRIT:{cnt.get('CRITICO', 0)} ALT:{cnt.get('ALTO', 0)} MED:{cnt.get('MEDIO', 0)} BAJ:{cnt.get('BAJO', 0)} INF:{cnt.get('INFO', 0)}"
+        )
+        sec_findings = sec_host.get("findings") or []
+        if sec_findings:
+            for f in sec_findings:
+                proto = str(f.get("protocol", "TCP")).lower()
+                ev = f" | Evidencia: {f['evidence']}" if f.get("evidence") else ""
+                lines.append(f"  [{str(f.get('severity')):7s}] {f.get('port'):5d}/{proto:3s}  {str(f.get('service')):22s}{ev}")
+                lines.append(f"            -> {f.get('remediation')}")
+        else:
+            lines.append("  Sin hallazgos de exposicion ni SNMP por defecto.")
+        lines.append("")
+
+    sec_lan = payload.get("security_lan_audit")
+    if isinstance(sec_lan, dict) and sec_lan.get("scope"):
+        cnt = sec_lan.get("counts") or {}
+        lines.append(f"[AUDITORIA DE EXPOSICION LAN -> {sec_lan.get('scope')}]")
+        lines.append(sub)
+        lines.append(
+            f"  Analizados: {sec_lan.get('hosts_checked', 0)} | Con hallazgos: {sec_lan.get('hosts_with_findings', 0)} | "
+            f"CRIT:{cnt.get('CRITICO', 0)} ALT:{cnt.get('ALTO', 0)} MED:{cnt.get('MEDIO', 0)}"
+        )
+        hosts_list = sec_lan.get("hosts") or []
+        if hosts_list:
+            for h in hosts_list:
+                svcs = ", ".join(
+                    f"{f.get('service')}({f.get('port')}/{str(f.get('protocol', 'tcp')).lower()})"
+                    for f in (h.get("findings") or [])[:6]
+                )
+                vendor = f" [{h['vendor']}]" if h.get("vendor") else ""
+                lines.append(
+                    f"  [{str(h.get('overall_risk')):7s}] {str(h.get('resolved_ip') or h.get('target')):16s} ({h.get('risk_score'):3d}/100){vendor} -> {svcs}"
+                )
+        else:
+            lines.append("  Ningun equipo analizado expuso servicios de riesgo.")
+        lines.append("")
+
+    sec_snmp = payload.get("security_snmp_audit")
+    if isinstance(sec_snmp, dict) and sec_snmp.get("checked_count") is not None:
+        lines.append("[COMPROBACION SNMP POR DEFECTO (public / private)]")
+        lines.append(sub)
+        lines.append(f"  Comprobados: {sec_snmp.get('checked_count', 0)} | Vulnerables: {sec_snmp.get('vulnerable_count', 0)}")
+        hits = sec_snmp.get("hits") or []
+        if hits:
+            for hit in hits:
+                ident = " - ".join(x for x in (hit.get("sys_name"), hit.get("sys_descr")) if x) or "-"
+                lines.append(f"  [{str(hit.get('severity')):7s}] {str(hit.get('host')):16s} | comunidad='{hit.get('community')}' | {ident[:70]}")
+                lines.append(f"            -> {hit.get('remediation')}")
+        else:
+            lines.append("  Ningun equipo respondio a 'public' ni 'private'.")
         lines.append("")
 
     return "\n".join(lines).strip() + "\n"

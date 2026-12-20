@@ -42,6 +42,11 @@ from the_other_side.services.net_utils import (
 )
 from the_other_side.services.port_tools import run_dns_check, scan_tcp_ports, send_wake_on_lan
 from the_other_side.services.reporting import save_report_file
+from the_other_side.services.security_audit import (
+    audit_host_exposure,
+    audit_lan_exposure,
+    audit_snmp_defaults_batch,
+)
 from the_other_side.services.snmp_l2 import inspect_switch_ports, trace_l2_switches
 
 MAC_EXTRACT_RE = re.compile(
@@ -145,6 +150,13 @@ HELP_DOCS: dict[str, dict[str, str]] = {
         "detail": "Comprueba la interfaz activa cada 0,5 s registrando con hora exacta cualquier caída UP/DOWN (flap), bajada de velocidad (ej. 1000M -> 100M) o incremento en los contadores de errores RX/TX.",
         "req": "Sin requisitos especiales.",
         "tip": "Enciéndelo mientras mueves un latiguillo o conector RJ-45 sospechoso para cazar malos contactos.",
+    },
+    "s": {
+        "title": "Ciber / Auditoría defensiva",
+        "short": "Auditoría de servicios inseguros, puertos de riesgo y SNMP por defecto.",
+        "detail": "Abre el submenú defensivo de ciberseguridad con 3 pruebas: (1) Auditoría de exposición de un equipo (Telnet, FTP, SMB, RDP, VNC, Docker 2375, Redis/Mongo/SQL, HTTP plano, detección de SSHv1 y SNMP public/private), (2) Barrido de exposición en red local /24 y (3) Comprobación en lote de comunidades SNMP por defecto.",
+        "req": "Usar únicamente en redes propias o con autorización expresa. Sin dependencias extra.",
+        "tip": "Clasifica cada hallazgo en CRITICO/ALTO/MEDIO/BAJO con recomendación de bastionado y permite exportar a .md o .txt.",
     },
     "c": {
         "title": "Cambiar interfaz",
@@ -317,12 +329,15 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
         ("11", "DNS y Calc. Subredes"),
         ("12", "HTTP / SSL y Wake-on-LAN"),
         ("13", "Monitor Cable / Flaps"),
-        ("", ""),
+        ("S", "Ciber / Auditoría"),
     ]
 
     for (lk, lt), (rk, rt) in zip(left_items, right_items):
         left_cell = f"[bold yellow]\\[{lk:>2}][/bold yellow] {lt}" if lk else ""
-        right_cell = f"[bold yellow]\\[{rk:>2}][/bold yellow] {rt}" if rk else ""
+        if rk == "S":
+            right_cell = f"[bold magenta]\\[{rk:>2}][/bold magenta] [bold]{rt}[/bold]"
+        else:
+            right_cell = f"[bold yellow]\\[{rk:>2}][/bold yellow] {rt}" if rk else ""
         grid.add_row(left_cell, right_cell)
 
     res_count = len(session.results)
@@ -347,13 +362,13 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
 
 
 def _render_help(console: Console, topic: str) -> None:
-    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `11?`, `d?`)."""
+    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `11?`, `s?`, `d?`)."""
     if topic == "?":
-        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3?)", box=box.SIMPLE_HEAVY, expand=True)
+        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3? o s?)", box=box.SIMPLE_HEAVY, expand=True)
         tbl.add_column("Opción", style="bold yellow", width=8, justify="center")
         tbl.add_column("Herramienta", style="bold", width=26)
         tbl.add_column("Resumen")
-        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "c", "d", "e", "0"):
+        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "s", "c", "d", "e", "0"):
             doc = HELP_DOCS[key]
             tbl.add_row(key.upper(), doc["title"], doc["short"])
         console.print(tbl)
@@ -1213,6 +1228,228 @@ async def _action_addons_center(console: Console, session: TerminalSession) -> N
 
 
 # ---------------------------------------------------------------------------
+# Submenú [S] Ciber / Auditoría defensiva
+# ---------------------------------------------------------------------------
+
+_CYBER_HELP: dict[str, tuple[str, str]] = {
+    "1": (
+        "Auditoría de exposición de un equipo",
+        "Analiza 22 puertos de riesgo/gestión (Telnet, FTP, SMB, RDP, VNC, Docker 2375, Redis, MongoDB, SQL, HTTP plano, LDAP, Winbox...), comprueba si SSH anuncia protocolo legacy SSH-1.x y prueba comunidades SNMPv2c por defecto ('public'/'private'). Clasifica cada hallazgo con recomendación de bastionado.",
+    ),
+    "2": (
+        "Auditoría de exposición en red local (/24)",
+        "Despierta vecinos ARP en la subred indicada (o lista de IPs separadas por coma) y audita en paralelo los 15 puertos críticos + SNMP por defecto. Muestra una matriz ordenada de mayor a menor riesgo con fabricante MAC.",
+    ),
+    "3": (
+        "Comprobar SNMP por defecto (public/private)",
+        "Consulta de forma no intrusiva (solo lectura sysName/sysDescr) una lista de switches o routers para detectar si siguen activas las comunidades 'public' (ALTO) o 'private' (CRITICO).",
+    ),
+}
+
+_SEV_STYLE = {
+    "CRITICO": "bold red",
+    "ALTO": "red",
+    "MEDIO": "yellow",
+    "BAJO": "cyan",
+    "INFO": "dim",
+    "LIMPIO": "bold green",
+    "ERROR": "bold red",
+}
+
+
+async def _action_cyber_menu(console: Console, session: TerminalSession) -> None:
+    """Submenú defensivo de ciberseguridad: exposición de servicios, red local y SNMP por defecto."""
+    while True:
+        grid = Table.grid(expand=True, padding=(0, 2))
+        grid.add_column()
+        grid.add_row("[bold yellow]\\[1][/bold yellow] Auditoría de un equipo (puertos riesgo, SSHv1, SNMP)")
+        grid.add_row("[bold yellow]\\[2][/bold yellow] Auditoría de exposición en red local (/24 o IPs)")
+        grid.add_row("[bold yellow]\\[3][/bold yellow] Comprobar SNMP por defecto (public / private)")
+        grid.add_row("[dim]Uso defensivo exclusivo en redes propias o con autorización.[/dim]")
+
+        console.print()
+        console.print(
+            Panel(
+                grid,
+                title="[bold magenta]Ciber / Auditoría Defensiva[/bold magenta]",
+                subtitle="[bold green]\\[?][/bold green] Ayuda(1?)  [bold red]\\[0][/bold red] Volver",
+                border_style="magenta",
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
+        )
+
+        raw = Prompt.ask("Ciber (1-3, 1? ayuda, 0 volver)", default="0")
+        opt, is_help = parse_menu_input(raw)
+        if is_help:
+            if opt == "?":
+                for k, (title, desc) in _CYBER_HELP.items():
+                    console.print(f"[bold yellow]\\[{k}][/bold yellow] [bold]{title}[/bold]: {desc}")
+            elif opt in _CYBER_HELP:
+                title, desc = _CYBER_HELP[opt]
+                console.print(Panel(desc, title=f"Ayuda Ciber — [{opt}] {title}", border_style="green", box=box.ROUNDED))
+            else:
+                console.print("[yellow]Usa 1?, 2?, 3? o ? para ayuda del submenú Ciber.[/yellow]")
+            continue
+
+        if opt == "0":
+            break
+
+        if opt == "1":
+            nic = _get_active_nic(session)
+            default_target = session.last_switch_ip or (nic.gateway if nic and nic.gateway else "127.0.0.1")
+            target = Prompt.ask("IP o host a auditar", default=default_target).strip()
+            if not target:
+                continue
+            chk_snmp = Prompt.ask("¿Comprobar también SNMP por defecto (public/private)? (s/n)", default="s").strip().lower() in ("s", "si", "sí", "y", "yes")
+
+            with console.status(f"[magenta]Auditando exposición en {target}...[/magenta]"):
+                res = await audit_host_exposure(target, check_snmp_defaults=chk_snmp)
+
+            if res["warnings"]:
+                for w in res["warnings"]:
+                    console.print(f"[bold red]{w}[/bold red]")
+                continue
+
+            risk = res["overall_risk"]
+            r_col = _SEV_STYLE.get(risk, "white")
+            cnt = res["counts"]
+            summary_txt = (
+                f"[bold]Destino:[/bold] {res['target']} ({res['resolved_ip']}"
+                f"{' · ' + res['hostname'] if res.get('hostname') else ''})  |  "
+                f"[bold]Riesgo:[/bold] [{r_col}]{risk}[/{r_col}] ({res['risk_score']}/100)  |  "
+                f"[dim]{res['duration_ms']} ms[/dim]\n"
+                f"[bold red]CRITICO: {cnt['CRITICO']}[/bold red]  ·  "
+                f"[red]ALTO: {cnt['ALTO']}[/red]  ·  "
+                f"[yellow]MEDIO: {cnt['MEDIO']}[/yellow]  ·  "
+                f"[cyan]BAJO: {cnt['BAJO']}[/cyan]  ·  "
+                f"[dim]INFO: {cnt['INFO']}[/dim]"
+            )
+            console.print(Panel(summary_txt, title="Resultado Auditoría de Equipo", border_style=r_col.replace("bold ", ""), box=box.ROUNDED))
+
+            if res["findings"]:
+                tbl = Table(box=box.ROUNDED, expand=True)
+                tbl.add_column("Puerto", style="bold cyan", width=9)
+                tbl.add_column("Servicio", style="bold", width=18)
+                tbl.add_column("Sev.", width=8)
+                tbl.add_column("Evidencia y recomendación defensiva")
+                for f in res["findings"]:
+                    sc = _SEV_STYLE.get(f["severity"], "white")
+                    detail = f"{f['reason']}"
+                    if f.get("evidence"):
+                        detail = f"[dim]{f['evidence']}[/dim]\n{detail}"
+                    detail += f"\n[green]-> {f['remediation']}[/green]"
+                    tbl.add_row(
+                        f"{f['port']}/{f['protocol'].lower()}",
+                        f["service"],
+                        f"[{sc}]{f['severity']}[/{sc}]",
+                        detail,
+                    )
+                console.print(tbl)
+            else:
+                console.print("[bold green]Sin hallazgos: no se detectaron puertos de riesgo ni SNMP por defecto.[/bold green]")
+
+            session.results["security_host_audit"] = res
+            _offer_export(console, session, {"security_host_audit": res}, prefix=f"ciber-host-{sanitize_target(target)}")
+
+        elif opt == "2":
+            nic = _get_active_nic(session)
+            default_scope = "192.168.1.0/24"
+            if nic and nic.ipv4:
+                octets = nic.ipv4[0].split(".")
+                if len(octets) == 4:
+                    default_scope = f"{octets[0]}.{octets[1]}.{octets[2]}.0/24"
+            scope = Prompt.ask("Subred CIDR (/24) o IPs separadas por coma", default=default_scope).strip()
+            if not scope:
+                continue
+            chk_snmp = Prompt.ask("¿Comprobar SNMP public/private en cada equipo? (s/n)", default="s").strip().lower() in ("s", "si", "sí", "y", "yes")
+
+            with console.status(f"[magenta]Auditando exposición en {scope}...[/magenta]"):
+                res = await audit_lan_exposure(scope, interface=nic.name if nic else None, check_snmp_defaults=chk_snmp)
+
+            cnt = res["counts"]
+            console.print(
+                Panel(
+                    f"[bold]Ámbito:[/bold] {res['scope']}  |  [bold]Analizados:[/bold] {res['hosts_checked']}  |  "
+                    f"[bold]Con hallazgos:[/bold] {res['hosts_with_findings']}  |  [dim]{res['duration_ms']} ms[/dim]\n"
+                    f"[bold red]CRITICO: {cnt['CRITICO']}[/bold red]  ·  [red]ALTO: {cnt['ALTO']}[/red]  ·  "
+                    f"[yellow]MEDIO: {cnt['MEDIO']}[/yellow]  ·  [cyan]BAJO: {cnt['BAJO']}[/cyan]",
+                    title="Auditoría de Exposición LAN",
+                    border_style="red" if cnt["CRITICO"] or cnt["ALTO"] else "green",
+                    box=box.ROUNDED,
+                )
+            )
+            for w in res.get("warnings") or []:
+                console.print(f"[yellow]Aviso: {w}[/yellow]")
+
+            if res["hosts"]:
+                tbl = Table(box=box.ROUNDED, expand=True)
+                tbl.add_column("IP", style="bold cyan", width=15)
+                tbl.add_column("Riesgo", width=9)
+                tbl.add_column("Fabricante", width=18)
+                tbl.add_column("Servicios expuestos")
+                for h in res["hosts"]:
+                    rc = _SEV_STYLE.get(h["overall_risk"], "white")
+                    svcs = ", ".join(
+                        f"{f['service']}({f['port']}/{f['protocol'].lower()})"
+                        for f in h["findings"][:6]
+                    )
+                    tbl.add_row(
+                        h.get("resolved_ip") or h["target"],
+                        f"[{rc}]{h['overall_risk']}[/{rc}]",
+                        (h.get("vendor") or "—")[:18],
+                        svcs,
+                    )
+                console.print(tbl)
+            else:
+                console.print("[bold green]Ningún equipo analizado expuso servicios de riesgo.[/bold green]")
+
+            session.results["security_lan_audit"] = res
+            _offer_export(console, session, {"security_lan_audit": res}, prefix="ciber-lan")
+
+        elif opt == "3":
+            nic = _get_active_nic(session)
+            default_hosts = session.last_switch_ip or (nic.gateway if nic and nic.gateway else "192.168.1.1")
+            raw_hosts = Prompt.ask("IPs de switches/routers (separadas por coma)", default=default_hosts).strip()
+            hosts = [h.strip() for h in raw_hosts.split(",") if h.strip()]
+            if not hosts:
+                continue
+
+            with console.status(f"[magenta]Probando comunidades SNMP por defecto en {len(hosts)} equipo(s)...[/magenta]"):
+                res = await audit_snmp_defaults_batch(hosts)
+
+            console.print(
+                f"[bold]Comprobados:[/bold] {res['checked_count']}  |  "
+                f"[bold]Vulnerables:[/bold] [{'bold red' if res['vulnerable_count'] else 'bold green'}]{res['vulnerable_count']}[/]  |  "
+                f"[dim]{res['duration_ms']} ms[/dim]"
+            )
+            if res["hits"]:
+                tbl = Table(title="Equipos con SNMP por defecto activo", box=box.ROUNDED, expand=True)
+                tbl.add_column("Equipo", style="bold cyan", width=15)
+                tbl.add_column("Comunidad", style="bold", width=10)
+                tbl.add_column("Sev.", width=8)
+                tbl.add_column("Identificación / Recomendación")
+                for hit in res["hits"]:
+                    sc = _SEV_STYLE.get(hit["severity"], "white")
+                    ident = " · ".join(x for x in (hit.get("sys_name"), hit.get("sys_descr")) if x) or "—"
+                    tbl.add_row(
+                        hit["host"],
+                        hit["community"],
+                        f"[{sc}]{hit['severity']}[/{sc}]",
+                        f"{ident[:80]}\n[green]-> {hit['remediation']}[/green]",
+                    )
+                console.print(tbl)
+            else:
+                console.print("[bold green]OK: ningún equipo respondió a 'public' ni 'private'.[/bold green]")
+
+            session.results["security_snmp_audit"] = res
+            _offer_export(console, session, {"security_snmp_audit": res}, prefix="ciber-snmp")
+
+        else:
+            console.print("[yellow]Opción no reconocida. Usa 1, 2, 3, '?' o 0 para volver.[/yellow]")
+
+
+# ---------------------------------------------------------------------------
 # Bucle interactivo principal
 # ---------------------------------------------------------------------------
 
@@ -1268,6 +1505,8 @@ async def run_interactive_cli(console: Console | None = None) -> None:
                 await _action_http_ssl_and_wol(con, session)
             elif option == "13":
                 await _action_link_flap_monitor(con, session)
+            elif option == "s":
+                await _action_cyber_menu(con, session)
             elif option == "c":
                 _action_switch_interface(con, session)
             elif option == "d":

@@ -38,12 +38,13 @@ jobs:
       - name: Smoke-test TheOtherSide.exe on Windows
         shell: pwsh
         run: |
-          $inputText = "3?`n4`n00:1A:1E:44:21:0A`nn`n`n0`n"
+          $inputText = "3?`ns?`n4`n00:1A:1E:44:21:0A`nn`n`n0`n"
           $out = $inputText | .\dist\TheOtherSide.exe
           $joined = $out -join "`n"
           Write-Host $joined
           if ($joined -notmatch "THE OTHER SIDE") { throw "Falta el banner THE OTHER SIDE" }
           if ($joined -notmatch "Npcap") { throw "No mostro ayuda contextual 3?" }
+          if ($joined -notmatch "SNMP") { throw "No mostro ayuda contextual s?" }
           if ($joined -notmatch "Aruba") { throw "No resolvio el OUI integrado de Aruba" }
 
       - name: Rename binary
@@ -78,10 +79,11 @@ jobs:
 
       - name: Smoke-test Linux binary
         run: |
-          OUT=$(printf "3?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
+          OUT=$(printf "3?\ns?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
           echo "$OUT"
           echo "$OUT" | grep -q "THE OTHER SIDE"
           echo "$OUT" | grep -q "Npcap"
+          echo "$OUT" | grep -q "SNMP"
           echo "$OUT" | grep -q "Aruba"
 
       - name: Rename binary
@@ -116,24 +118,25 @@ jobs:
           NOTES=$(cat <<'EOF'
           ## The Other Side — Versión de campo (Terminal interactiva)
 
-          Ejecutable portable **sin necesidad de instalar Python**.
+          Ejecutable portable **ultraligero (~14 MB en Windows) sin necesidad de instalar Python**.
 
           ### Descargas incluidas
-          - **`TheOtherSide-windows-x64.exe`** — Portable para Windows (CMD / PowerShell). Haz doble clic o ejecútalo desde CMD (*Ejecutar como Administrador* + [Npcap](https://npcap.com/) recomendado para escucha pasiva LLDP/CDP).
+          - **`TheOtherSide-windows-x64.exe`** — Portable para Windows (CMD / PowerShell). Doble clic o CMD (*Ejecutar como Administrador* para LLDP/CDP; puedes descargar Npcap desde el menú `[D]`).
           - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64` para LLDP/CDP y test TDR con `ethtool`).
 
-          ### Funciones incluidas
-          1. **Auto-Test 1-Clic del Punto de Red** (Capa 1 + IP/DHCP + Gateway/MAC + DNS + Salida WAN)
-          2. **Enlace físico y Test de Cable (TDR)** con mapa visual de los 4 pares RJ-45
-          3. **Escucha pasiva LLDP / CDP** (switch, puerto, VLAN, PoE, IP de gestión)
-          4. **Consulta de MAC / OUI** (online + caché SQLite local + descarga offline IEEE)
-          5. **Descubrimiento ARP** (tabla pasiva y escaneo activo de subred)
-          6. **Monitor de Ping continuo en vivo** (RTT, jitter, pérdida y sparkline)
-          7. **Traceroute / MTR** con MAC/fabricante del primer salto
-          8. **Traza de saltos L2 entre switches (SNMPv2c)** hasta el puerto final
-          9. **Inspector completo de puertos de switch (SNMPv2c)** (`ifAlias`, estado, errores y vecinos)
-          10. **Escáner de puertos TCP (banners/TLS), Comparador DNS y Wake-on-LAN**
-          11. **Exportación directa a `.md` o `.txt`** tras cada prueba o para toda la sesión
+          ### Novedades destacadas en esta versión
+          - **Nuevo submenú `[S] Ciber / Auditoría defensiva`** (con ayuda `s?` y `1?`/`2?`/`3?`):
+            1. **Auditoría de exposición de un equipo**: revisa 22 puertos de riesgo/gestión (Telnet, FTP, SMB, RDP, VNC, Docker API 2375, Redis, MongoDB, SQL, HTTP plano, LDAP, Winbox...), detecta **SSHv1** y comprueba SNMP por defecto (`public`/`private`), clasificando en `CRITICO / ALTO / MEDIO / BAJO / INFO` con recomendaciones de bastionado.
+            2. **Auditoría de exposición en red local (`/24` o lista de IPs)**: barrido paralelo con matriz ordenada de mayor a menor riesgo y fabricante MAC.
+            3. **Comprobación en lote de comunidades SNMP por defecto (`public` / `private`)** sobre switches/routers.
+            4. **Exportación directa a `.md` y `.txt`** de cualquier auditoría o de la sesión completa.
+
+          ### Herramientas incluidas en el menú compacto (ayuda con `?` o `<opción>?`)
+          - `[1]` Auto-Test 1-Clic · `[2]` Enlace y Cable TDR · `[3]` LLDP / CDP (Switch) · `[4]` Consulta MAC / OUI
+          - `[5]` Red local (ARP) · `[6]` Ping y Multi-Ping · `[7]` Traceroute / MTR · `[8]` Saltos L2 (SNMP)
+          - `[9]` Puertos Switch (SNMP) · `[10]` Escáner Puertos TCP · `[11]` DNS y Calc. Subredes (CIDR/Wildcard)
+          - `[12]` HTTP / SSL (caducidad cert) y Wake-on-LAN · `[13]` Monitor Cable / Flaps · `[S]` Ciber / Auditoría
+          - `[C]` Cambiar NIC · `[D]` Complementos y Descargas (IEEE OUI, IANA, Npcap, updates) · `[E]` Exportar `.md`/`.txt`
           EOF
           )
 

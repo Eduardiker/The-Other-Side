@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "the-other-side"
-version = "0.3.0"
-description = "Herramienta multiplataforma ultraligera de diagnóstico de red en campo (terminal interactiva): Auto-Test, LLDP/CDP, MAC/OUI, cable TDR, ping/MTR, SNMP L2, puertos TCP, DNS, WoL y complementos bajo demanda."
+version = "0.4.0"
+description = "Herramienta multiplataforma ultraligera de diagnóstico de red y auditoría defensiva en campo (terminal interactiva): Auto-Test, LLDP/CDP, MAC/OUI, cable TDR, ping/MTR, SNMP L2, puertos TCP, DNS, CIDR, HTTP/SSL, auditoría de exposición y SNMP por defecto."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

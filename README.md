@@ -2,7 +2,7 @@
 
 Herramienta multiplataforma (**Windows CMD / PowerShell y Linux**) de diagnóstico de red en campo **100% desde terminal** para técnicos de infraestructuras (más app nativa Android en `android/`).
 
-Al iniciarla te muestra un **menú compacto a 2 columnas** con tu interfaz activa y gateway, **ayuda contextual tipo Cisco (`?` o `<opción>?`, ej. `3?`, `11?`, `d?`)**, y **exportación directa a Markdown (`.md`) o texto plano (`.txt`)**:
+Al iniciarla te muestra un **menú compacto a 2 columnas** con tu interfaz activa y gateway, **ayuda contextual tipo Cisco (`?` o `<opción>?`, ej. `3?`, `s?`, `d?`)**, y **exportación directa a Markdown (`.md`) o texto plano (`.txt`)**:
 
 1. **Auto-Test 1-Clic** — Capa 1 (enlace/cable), IP y servidor DHCP, Gateway (RTT + MAC/fabricante), tiempos DNS y salida WAN/IP pública.
 2. **Enlace y Cable TDR** — Velocidad, dúplex, errores RX/TX, mapa visual de los 4 pares RJ-45 (T568B) y test **TDR por hardware** (`ethtool --cable-test` en Linux) con distancia al corte en metros.
@@ -17,6 +17,7 @@ Al iniciarla te muestra un **menú compacto a 2 columnas** con tu interfaz activ
 11. **DNS y Calculadora Subredes (CIDR)** — Comparador de latencia DNS multi-servidor + calculadora de red, broadcast, máscara, **wildcard (ACL/OSPF)** y división en subredes.
 12. **HTTP / SSL y Wake-on-LAN** — Tiempos DNS/TCP/TLS/TTFB, inspección de certificados SSL (**días hasta caducidad**, emisor, SANs) y envío de *Magic Packets* Wake-on-LAN.
 13. **Monitor Cable / Flaps** — Vigila la interfaz cada 0,5 s registrando caídas UP/DOWN, bajadas de velocidad e incrementos de errores RX/TX mientras pruebas un latiguillo o roseta.
+- **`[S]` Ciber / Auditoría defensiva** — Submenú de auditoría para redes propias/autorizadas: detección de servicios inseguros o expuestos (Telnet, FTP, SMB, RDP, VNC, Docker 2375, Redis/MongoDB/SQL, HTTP plano, LDAP, SSHv1), auditoría paralela de red local `/24` y comprobación de comunidades **SNMP por defecto (`public` / `private`)** con severidad (`CRITICO/ALTO/MEDIO/BAJO`) y recomendaciones de bastionado.
 - **`[D]` Complementos y Descargas** — Descarga bajo demanda la base IEEE OUI (+37.000 MACs), el catálogo de puertos TCP IANA, el instalador oficial de Npcap en Windows y actualizaciones desde GitHub Releases.
 
 ---
