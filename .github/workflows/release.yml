@@ -162,13 +162,12 @@ jobs:
           - **`TheOtherSide-windows-x64.exe`** — Portable ultraligero (~14 MB) para Windows (CMD / PowerShell), sin necesidad de instalar Python.
           - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64`).
 
-          ### Novedades destacadas en v0.7 (Gran actualización Android APK)
-          - **Nueva barra de 5 pestañas en Android (`LAN 360°`, `Ciber`, `MAC`, `Ping/MTU`, `Herram.`):**
-            1. **`LAN 360°` (Perfilador Masivo de IPs):** acepta `/24`, rangos (`192.168.202.1-50`) o IPs pegadas; consulta **NetBIOS UDP/137** (obtiene nombre Windows, dominio y MAC real incluso en Android 10+ donde SELinux bloquea `/proc/net/arp`), **SNMP `sysName`/`sysDescr`**, 15 puertos clave, clasificación automática del dispositivo y badge de riesgo.
-            2. **`Ciber` (Auditoría Defensiva):** audita 1 equipo o toda una LAN `/24` detectando puertos de riesgo (Telnet, FTP, SMB, RDP, VNC, Docker, BD, Winbox), SSHv1 y **SNMP por defecto (`public`/`private`)**, con recomendaciones y comandos de bastionado RouterOS listos para copiar con 1 toque.
-            3. **`Ping/MTU`:** ping continuo con gráfica en vivo, Traceroute/MTR y nuevo **Descubrimiento Path-MTU** (búsqueda binaria DF para detectar PPPoE 1492 o túneles VPN y calcular TCP MSS).
-            4. **`Herram.`:** **SNMP L2** (saltos entre switches), **Calculadora CIDR / Wildcard / Subredes** offline, **Inspector HTTP / Certificado SSL** (días hasta caducidad, soporta autofirmados) y **Wake-on-LAN**.
-            5. **Compartir informes desde el móvil:** exporta a **Markdown (con diagrama Mermaid `flowchart LR`)** o **CSV para Excel**.
+          ### Novedades destacadas en v0.8
+          - **Menú superior `Config [C]` y menú adaptable Wi-Fi / Cable (Windows y Linux):**
+            - Barra superior fija **`Config [C]`** indicando en todo momento la interfaz activa, tipo (`Inalámbrica` / `Cable` / `Virtual`), velocidad, IPv4 y Gateway, con cambio rápido de tarjeta de red y toggle manual (`m`).
+            - **Filtrado inteligente en modo inalámbrico:** si estás usando Wi-Fi, el menú oculta automáticamente las pruebas exclusivas de cable Ethernet (`[2] Enlace y Cable TDR`, `[3] LLDP/CDP` y `[13] Monitor Cable/Flaps`) y las vuelve a mostrar al instante al cambiar a una interfaz de cable.
+          - **Paginación con `Espacio` estilo Cisco en `[15] Mapa de Topología`:** muestra todos los equipos del segmento sin recortar a 12 ni cortar nombres de fabricante (`[Espacio]` siguiente página sin pulsar Enter, `[Enter]` +1 línea, `[a]` todo, `[q]` salir).
+          - **App nativa Android (`TheOtherSide-android.apk`):** 5 pestañas (`LAN 360°` con NetBIOS UDP/137 + SNMP, `Ciber`, `MAC`, `Ping/MTU` y `Herram.` con SNMP L2, CIDR, HTTP/SSL y WoL).
           EOF
           )
 

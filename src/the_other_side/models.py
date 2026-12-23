@@ -41,6 +41,7 @@ class NicInfo(BaseModel):
     tx_drops: int = 0
     is_loopback: bool = False
     is_virtual_guess: bool = False
+    is_wireless: bool = False
     health: Literal["ok", "warning", "critical", "down"] = "ok"
     hints: list[str] = Field(default_factory=list)
 

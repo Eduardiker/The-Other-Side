@@ -94,3 +94,64 @@ def test_interactive_terminal_mac_lookup_and_txt_export(tmp_path: Path) -> None:
     content = export_file.read_text(encoding="utf-8")
     assert "00:1A:1E:44:21:0A" in content
     assert "Aruba" in content
+
+
+def test_detect_is_wireless_and_adaptive_wifi_menu(monkeypatch) -> None:
+    from io import StringIO
+    from rich.console import Console
+    from the_other_side import cli as cli_mod
+    from the_other_side.models import NicInfo
+    from the_other_side.services.interfaces import detect_is_wireless
+
+    assert detect_is_wireless("Wi-Fi") is True
+    assert detect_is_wireless("Conexión de red inalámbrica") is True
+    assert detect_is_wireless("wlp3s0") is True
+    assert detect_is_wireless("MiRedCasa", windows_wlan_names={"miredcasa"}) is True
+    assert detect_is_wireless("Ethernet") is False
+    assert detect_is_wireless("enp0s3") is False
+
+    wifi_nic = NicInfo(
+        name="Wi-Fi",
+        is_up=True,
+        speed_mbps=52,
+        duplex="unknown",
+        mtu=1500,
+        ipv4=["192.168.202.36"],
+        gateway="192.168.202.1",
+        is_wireless=True,
+    )
+    eth_nic = NicInfo(
+        name="Ethernet",
+        is_up=True,
+        speed_mbps=1000,
+        duplex="full",
+        mtu=1500,
+        ipv4=["10.10.20.99"],
+        gateway="10.10.20.1",
+        is_wireless=False,
+    )
+
+    monkeypatch.setattr(cli_mod, "list_interfaces", lambda: [wifi_nic, eth_nic])
+
+    # 1. En interfaz Wi-Fi: aparece barra superior Config [C] y se ocultan opciones de cable (2, 3, 13)
+    sess = cli_mod.TerminalSession(selected_interface="Wi-Fi")
+    buf_wifi = StringIO()
+    cli_mod._render_main_menu(Console(file=buf_wifi, width=80, force_terminal=False), sess)
+    out_wifi = buf_wifi.getvalue()
+    assert "Config [C]" in out_wifi
+    assert "Modo Inalámbrico (Wi-Fi)" in out_wifi
+    assert "Enlace y Cable TDR" not in out_wifi
+    assert "LLDP / CDP (Switch)" not in out_wifi
+    assert "Monitor Cable / Flaps" not in out_wifi
+    assert "Wi-Fi y Path-MTU" in out_wifi
+    assert "Perfilar IPs (Masivo 360°)" in out_wifi
+
+    # 2. Al cambiar a Ethernet (Cable): reaparecen las opciones de cable (2, 3, 13)
+    sess.selected_interface = "Ethernet"
+    buf_eth = StringIO()
+    cli_mod._render_main_menu(Console(file=buf_eth, width=80, force_terminal=False), sess)
+    out_eth = buf_eth.getvalue()
+    assert "Modo Cable" in out_eth
+    assert "Enlace y Cable TDR" in out_eth
+    assert "LLDP / CDP (Switch)" in out_eth
+    assert "Monitor Cable / Flaps" in out_eth

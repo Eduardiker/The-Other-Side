@@ -35,6 +35,70 @@ VIRTUAL_NAME_HINTS = (
     "hyper-v",
 )
 
+WIRELESS_NAME_HINTS = (
+    "wi-fi",
+    "wifi",
+    "wlan",
+    "wireless",
+    "inalámbric",
+    "inalambric",
+    "802.11",
+    "airport",
+)
+
+_WIN_WLAN_CACHE: tuple[float, set[str]] = (0.0, set())
+
+
+def _get_windows_wlan_names() -> set[str]:
+    """Obtiene los nombres reales de adaptadores WLAN en Windows mediante `netsh wlan show interfaces` (cacheado 15s)."""
+    global _WIN_WLAN_CACHE
+    import time
+
+    now = time.monotonic()
+    if now - _WIN_WLAN_CACHE[0] < 15.0:
+        return _WIN_WLAN_CACHE[1]
+
+    names: set[str] = set()
+    if platform.system().lower() == "windows":
+        try:
+            raw = subprocess.check_output(
+                ["netsh", "wlan", "show", "interfaces"],
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+            )
+            text = raw.decode("utf-8", errors="ignore")
+            for line in text.splitlines():
+                if ":" not in line:
+                    continue
+                k, v = [p.strip() for p in line.split(":", 1)]
+                if k.lower() in ("name", "nombre") and v:
+                    names.add(v.lower())
+        except Exception:
+            pass
+    _WIN_WLAN_CACHE = (now, names)
+    return names
+
+
+def detect_is_wireless(name: str, windows_wlan_names: set[str] | None = None) -> bool:
+    """Determina si una interfaz de red es inalámbrica (Wi-Fi) en Linux, Windows o macOS."""
+    low = (name or "").strip().lower()
+    if not low:
+        return False
+
+    # 1. Linux kernel sysfs (fuente exacta)
+    if platform.system().lower() == "linux":
+        if os.path.isdir(f"/sys/class/net/{name}/wireless") or os.path.exists(f"/sys/class/net/{name}/phy80211"):
+            return True
+        if re.match(r"^(wl|wlan|wlp|wlo|wlx)\d*", low):
+            return True
+
+    # 2. Windows netsh wlan (soporta interfaces renombradas)
+    if windows_wlan_names and low in windows_wlan_names:
+        return True
+
+    # 3. Heurísticas de nombre multiplataforma (ES/EN)
+    return any(hint in low for hint in WIRELESS_NAME_HINTS) or bool(re.match(r"^(wlan|wlp|wlo|wlx)\d*", low))
+
 DUPLEX_MAP = {
     psutil.NIC_DUPLEX_FULL: "full",
     psutil.NIC_DUPLEX_HALF: "half",
@@ -117,6 +181,7 @@ def list_interfaces() -> list[NicInfo]:
     except Exception:
         io_counters = {}
     gateways = get_default_gateways()
+    win_wlan_names = _get_windows_wlan_names()
     af_packet = getattr(psutil, "AF_LINK", None)
 
     result: list[NicInfo] = []
@@ -159,6 +224,7 @@ def list_interfaces() -> list[NicInfo]:
         low_name = name.lower()
         is_loopback = low_name == "lo" or "loopback" in low_name or ("127.0.0.1" in ipv4_list)
         is_virtual = is_loopback or any(low_name.startswith(p) or p in low_name for p in VIRTUAL_NAME_HINTS)
+        is_wireless = (not is_virtual) and detect_is_wireless(name, win_wlan_names)
 
         gw = gateways.get(name)
         if not gw and ipv4_list:
@@ -169,9 +235,13 @@ def list_interfaces() -> list[NicInfo]:
         if not is_up:
             health = "down"
             if not is_virtual:
-                hints.append("Sin enlace físico (Link Down): cable desconectado, cortado o puerto apagado en el switch.")
+                hints.append(
+                    "Wi-Fi desconectado o sin asociación a punto de acceso."
+                    if is_wireless
+                    else "Sin enlace físico (Link Down): cable desconectado, cortado o puerto apagado en el switch."
+                )
         else:
-            if duplex == "half":
+            if not is_wireless and duplex == "half":
                 health = "warning"
                 hints.append("Enlace en Half-Duplex: posible error de autonegociación o degradación en el cableado.")
             if rx_errors > 0 or tx_errors > 0:
@@ -179,13 +249,13 @@ def list_interfaces() -> list[NicInfo]:
                 hints.append(
                     f"Se registran {rx_errors} errores RX y {tx_errors} errores TX (posible fallo de crimpado, interferencia o par dañado)."
                 )
-            if not is_virtual and speed_mbps == 100:
+            if not is_virtual and not is_wireless and speed_mbps == 100:
                 if health == "ok":
                     health = "warning"
                 hints.append(
                     "Negociado a 100 Mbps: si el switch y la NIC son Gigabit, suele indicar que el par 4-5 o 7-8 está abierto/cortado."
                 )
-            if not is_virtual and speed_mbps == 10:
+            if not is_virtual and not is_wireless and speed_mbps == 10:
                 health = "critical"
                 hints.append("Negociado a 10 Mbps: degradación severa del cableado o puerto forzado.")
             if not ipv4_list and not is_virtual:
@@ -214,6 +284,7 @@ def list_interfaces() -> list[NicInfo]:
                 tx_drops=tx_drops,
                 is_loopback=is_loopback,
                 is_virtual_guess=is_virtual,
+                is_wireless=is_wireless,
                 health=health,  # type: ignore[arg-type]
                 hints=hints,
             )

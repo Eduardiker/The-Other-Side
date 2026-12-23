@@ -188,11 +188,11 @@ HELP_DOCS: dict[str, dict[str, str]] = {
         "tip": "Clasifica cada hallazgo en CRITICO/ALTO/MEDIO/BAJO con recomendación de bastionado y permite exportar a .md o .txt.",
     },
     "c": {
-        "title": "Cambiar interfaz",
-        "short": "Lista todas las tarjetas de red del equipo y cambia la interfaz activa.",
-        "detail": "Muestra estado UP/DOWN, velocidad, IPv4, MAC y errores RX/TX de todas las tarjetas de red físicas y virtuales para elegir sobre cuál ejecutar las pruebas.",
+        "title": "Configuración / Interfaz",
+        "short": "Cambia la interfaz activa (Wi-Fi / Cable) y configura el filtro de opciones de cable.",
+        "detail": "Muestra todas las tarjetas de red con su tipo (Wi-Fi, Cable o Virtual), estado UP/DOWN, velocidad e IPv4. Al elegir una interfaz Wi-Fi oculta automáticamente las pruebas exclusivas de cable (TDR, LLDP/CDP y Flaps); también puedes alternar este filtro con la tecla `m`.",
         "req": "Sin requisitos especiales.",
-        "tip": "Usa esta opción si tienes Wi-Fi y un adaptador Ethernet USB-C conectados a la vez.",
+        "tip": "Usa [C] en cualquier momento al pasar de Wi-Fi a un adaptador Ethernet USB-C.",
     },
     "d": {
         "title": "Complementos y Descargas",
@@ -237,6 +237,9 @@ def parse_menu_input(raw: str) -> tuple[str, bool]:
     return text, False
 
 
+WIRED_ONLY_OPTIONS: set[str] = {"2", "3", "13"}
+
+
 @dataclass
 class TerminalSession:
     """Almacena la interfaz activa y los resultados acumulados para exportar informes."""
@@ -244,6 +247,7 @@ class TerminalSession:
     hostname: str = field(default_factory=socket.gethostname)
     os_name: str = field(default_factory=platform.system)
     selected_interface: str | None = None
+    show_wired_on_wifi: bool = False
     last_switch_ip: str | None = None
     last_mac: str | None = None
     results: dict[str, Any] = field(default_factory=dict)
@@ -268,6 +272,20 @@ def _format_speed(mbps: int | None) -> str:
         gbps = mbps / 1000
         return f"{int(gbps)}G" if gbps.is_integer() else f"{gbps:.1f}G"
     return f"{mbps}M"
+
+
+def _nic_kind_label(nic: NicInfo | None) -> str:
+    if not nic:
+        return "N/D"
+    if nic.is_wireless:
+        return "Wi-Fi"
+    if nic.is_virtual_guess:
+        return "Virtual"
+    return "Cable"
+
+
+def _hide_wired_options(nic: NicInfo | None, session: TerminalSession) -> bool:
+    return bool(nic and nic.is_wireless and not session.show_wired_on_wifi)
 
 
 def _sparkline(values: list[float | None]) -> str:
@@ -312,58 +330,97 @@ def _get_active_nic(session: TerminalSession) -> NicInfo | None:
 
 
 def _render_banner(console: Console, session: TerminalSession) -> None:
-    nic = _get_active_nic(session)
     admin = is_admin_user()
     oui = mac_oui_service.stats()
     total_oui = oui["builtin_count"] + oui["cached_count"]
-
     priv = "[green]Admin/Root[/green]" if admin else "[yellow]Estándar[/yellow]"
-    if nic:
-        nic_txt = (
-            f"[bold]{nic.name}[/bold] "
-            f"{'[green]UP[/green]' if nic.is_up else '[red]DOWN[/red]'} "
-            f"{_format_speed(nic.speed_mbps)} · {nic.ipv4[0] if nic.ipv4 else 'sin IP'}"
-        )
-        gw_txt = nic.gateway or "—"
-    else:
-        nic_txt = "[red]Sin interfaz[/red]"
-        gw_txt = "—"
-
     body = Text.from_markup(
-        f"[bold cyan]THE OTHER SIDE[/bold cyan] [dim]v{__version__}[/dim] — Hola, listo para diagnóstico en campo.\n"
-        f"[dim]SO:[/dim] {session.os_name} ({priv})  |  [dim]NIC:[/dim] {nic_txt}  |  [dim]GW:[/dim] {gw_txt}  |  [dim]OUI:[/dim] {total_oui}"
+        f"[bold cyan]THE OTHER SIDE[/bold cyan] [dim]v{__version__}[/dim] — Diagnóstico de red y ciberseguridad en campo.\n"
+        f"[dim]SO:[/dim] {session.os_name} ({priv})  |  [dim]Base OUI:[/dim] {total_oui} fabricantes"
     )
     console.print(Panel(body, border_style="cyan", box=box.ROUNDED, padding=(0, 2)))
 
 
 def _render_main_menu(console: Console, session: TerminalSession) -> None:
-    """Menú compacto a 2 columnas con etiquetas cortas; ayuda bajo demanda con `?` o `<opción>?`."""
+    """Barra superior [C] Config + Menú compacto adaptable (oculta opciones de cable en Wi-Fi)."""
+    nic = _get_active_nic(session)
+    hide_wired = _hide_wired_options(nic, session)
+
+    # Barra superior de configuración / interfaz activa
+    if nic:
+        kind = _nic_kind_label(nic)
+        badge = "Inalámbrica" if nic.is_wireless else kind
+        kind_style = "bold yellow" if nic.is_wireless else ("dim" if nic.is_virtual_guess else "bold green")
+        st_lbl = "[green]UP[/green]" if nic.is_up else "[red]DOWN[/red]"
+        ip_lbl = nic.ipv4[0] if nic.ipv4 else "sin IP"
+        gw_lbl = nic.gateway or "—"
+        cfg_line = (
+            f"[bold cyan]\\[C][/bold cyan] [bold]{nic.name}[/bold] "
+            f"[{kind_style}]({badge})[/{kind_style}] {st_lbl} {_format_speed(nic.speed_mbps)} · "
+            f"{ip_lbl}  |  [dim]GW:[/dim] {gw_lbl}"
+        )
+        cfg_title = f"[bold cyan]Config \\[C] · Modo {'Inalámbrico (Wi-Fi)' if hide_wired else kind}[/bold cyan]"
+    else:
+        cfg_line = "[bold cyan]\\[C][/bold cyan] [red]Sin interfaz activa[/red] (pulsa C para configurar)"
+        cfg_title = "[bold cyan]Config \\[C][/bold cyan]"
+
+    console.print(
+        Panel(
+            Text.from_markup(cfg_line),
+            title=cfg_title,
+            border_style="cyan",
+            box=box.ROUNDED,
+            padding=(0, 1),
+        )
+    )
+
     grid = Table.grid(expand=True, padding=(0, 2))
     grid.add_column(ratio=1)
     grid.add_column(ratio=1)
 
-    left_items = [
-        ("1", "Auto-Test 1-Clic"),
-        ("2", "Enlace y Cable TDR"),
-        ("3", "LLDP / CDP (Switch)"),
-        ("4", "Consulta MAC / OUI"),
-        ("5", "Red local (ARP)"),
-        ("6", "Ping y Multi-Ping"),
-        ("7", "Traceroute / MTR"),
-        ("8", "Saltos L2 (SNMP)"),
-        ("9", "Puertos Switch (SNMP)"),
-    ]
-    right_items = [
-        ("10", "Escáner Puertos TCP"),
-        ("11", "DNS y Calc. Subredes"),
-        ("12", "HTTP / SSL y Wake-on-LAN"),
-        ("13", "Monitor Cable / Flaps"),
-        ("14", "Wi-Fi y Path-MTU"),
-        ("15", "Mapa de Topología"),
-        ("16", "Perfilar IPs (Masivo 360°)"),
-        ("", ""),
-        ("S", "Ciber / Auditoría"),
-    ]
+    if hide_wired:
+        # En interfaz inalámbrica (Wi-Fi) se ocultan las opciones exclusivas de cable: 2 (TDR), 3 (LLDP/CDP), 13 (Flaps cable)
+        left_items = [
+            ("1", "Auto-Test 1-Clic"),
+            ("4", "Consulta MAC / OUI"),
+            ("5", "Red local (ARP)"),
+            ("6", "Ping y Multi-Ping"),
+            ("7", "Traceroute / MTR"),
+            ("8", "Saltos L2 (SNMP)"),
+            ("9", "Puertos Switch (SNMP)"),
+        ]
+        right_items = [
+            ("10", "Escáner Puertos TCP"),
+            ("11", "DNS y Calc. Subredes"),
+            ("12", "HTTP / SSL y Wake-on-LAN"),
+            ("14", "Wi-Fi y Path-MTU"),
+            ("15", "Mapa de Topología"),
+            ("16", "Perfilar IPs (Masivo 360°)"),
+            ("S", "Ciber / Auditoría"),
+        ]
+    else:
+        left_items = [
+            ("1", "Auto-Test 1-Clic"),
+            ("2", "Enlace y Cable TDR"),
+            ("3", "LLDP / CDP (Switch)"),
+            ("4", "Consulta MAC / OUI"),
+            ("5", "Red local (ARP)"),
+            ("6", "Ping y Multi-Ping"),
+            ("7", "Traceroute / MTR"),
+            ("8", "Saltos L2 (SNMP)"),
+            ("9", "Puertos Switch (SNMP)"),
+        ]
+        right_items = [
+            ("10", "Escáner Puertos TCP"),
+            ("11", "DNS y Calc. Subredes"),
+            ("12", "HTTP / SSL y Wake-on-LAN"),
+            ("13", "Monitor Cable / Flaps"),
+            ("14", "Wi-Fi y Path-MTU"),
+            ("15", "Mapa de Topología"),
+            ("16", "Perfilar IPs (Masivo 360°)"),
+            ("", ""),
+            ("S", "Ciber / Auditoría"),
+        ]
 
     for (lk, lt), (rk, rt) in zip(left_items, right_items):
         left_cell = f"[bold yellow]\\[{lk:>2}][/bold yellow] {lt}" if lk else ""
@@ -377,10 +434,10 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
 
     res_count = len(session.results)
     footer = (
-        f"[bold cyan]\\[C][/bold cyan] NIC  "
+        f"[bold cyan]\\[C][/bold cyan] Config  "
         f"[bold cyan]\\[D][/bold cyan] Descargas  "
         f"[bold cyan]\\[E][/bold cyan] Exportar({res_count})  "
-        f"[bold green]\\[?][/bold green] Ayuda(3?)  "
+        f"[bold green]\\[?][/bold green] Ayuda  "
         f"[bold red]\\[0][/bold red] Salir"
     )
 
@@ -396,17 +453,21 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
     )
 
 
-def _render_help(console: Console, topic: str) -> None:
-    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `16?`, `s?`, `d?`)."""
+def _render_help(console: Console, topic: str, hide_wired: bool = False) -> None:
+    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `16?`, `s?`, `c?`)."""
     if topic == "?":
-        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3?, 16? o s?)", box=box.SIMPLE_HEAVY, expand=True)
+        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 14?, 16? o s?)", box=box.SIMPLE_HEAVY, expand=True)
         tbl.add_column("Opción", style="bold yellow", width=8, justify="center")
         tbl.add_column("Herramienta", style="bold", width=26)
         tbl.add_column("Resumen")
         for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "s", "c", "d", "e", "0"):
+            if hide_wired and key in WIRED_ONLY_OPTIONS:
+                continue
             doc = HELP_DOCS[key]
             tbl.add_row(key.upper(), doc["title"], doc["short"])
         console.print(tbl)
+        if hide_wired:
+            console.print("[dim]Nota: opciones exclusivas de cable (2, 3, 13) ocultas en modo Wi-Fi. Pulsa [C] para cambiar de interfaz.[/dim]")
         return
 
     doc = HELP_DOCS.get(topic.lower())
@@ -1151,22 +1212,40 @@ def _action_switch_interface(console: Console, session: TerminalSession) -> None
         console.print("[red]No se detectaron interfaces.[/red]")
         return
 
-    tbl = Table(title="Interfaces de red", box=box.ROUNDED, expand=True)
+    tbl = Table(title="Configuración [C] — Interfaces de red", box=box.ROUNDED, expand=True)
     tbl.add_column("#", style="bold yellow", width=4, justify="center")
     tbl.add_column("Interfaz", style="bold cyan")
-    tbl.add_column("Estado", width=7)
-    tbl.add_column("Vel.", width=7)
+    tbl.add_column("Tipo", width=8)
+    tbl.add_column("Estado", width=6)
+    tbl.add_column("Vel.", width=6)
     tbl.add_column("IPv4")
-    tbl.add_column("MAC")
     for idx, n in enumerate(nics, start=1):
         mark = " *" if n.name == session.selected_interface else ""
-        tbl.add_row(str(idx), f"{n.name}{mark}", "[green]UP[/green]" if n.is_up else "[dim]DOWN[/dim]", _format_speed(n.speed_mbps), n.ipv4[0] if n.ipv4 else "—", n.mac or "—")
+        kind = _nic_kind_label(n)
+        kind_col = "yellow" if n.is_wireless else ("dim" if n.is_virtual_guess else "green")
+        tbl.add_row(
+            str(idx),
+            f"{n.name}{mark}",
+            f"[{kind_col}]{kind}[/{kind_col}]",
+            "[green]UP[/green]" if n.is_up else "[dim]DOWN[/dim]",
+            _format_speed(n.speed_mbps),
+            n.ipv4[0] if n.ipv4 else "—",
+        )
     console.print(tbl)
 
-    sel = Prompt.ask("Número de interfaz (Enter = mantener)", default="").strip()
-    if sel.isdigit() and 1 <= int(sel) <= len(nics):
-        session.selected_interface = nics[int(sel) - 1].name
-        console.print(f"[green]Interfaz activa:[/green] [bold]{session.selected_interface}[/bold]")
+    wired_state = "[green]Sí[/green]" if session.show_wired_on_wifi else "[yellow]No (ocultas)[/yellow]"
+    console.print(f"[dim]Opciones de cable visibles en Wi-Fi:[/dim] {wired_state}  [dim](pulsa 'm' para cambiar)[/dim]")
+
+    sel = Prompt.ask("Nº interfaz, 'm' cambiar filtro cable, Enter volver", default="").strip().lower()
+    if sel == "m":
+        session.show_wired_on_wifi = not session.show_wired_on_wifi
+        msg = "Ahora se mostrarán todas las opciones incluso en Wi-Fi." if session.show_wired_on_wifi else "Opciones de cable (2, 3, 13) ocultas automáticamente en Wi-Fi."
+        console.print(f"[cyan]{msg}[/cyan]")
+    elif sel.isdigit() and 1 <= int(sel) <= len(nics):
+        picked = nics[int(sel) - 1]
+        session.selected_interface = picked.name
+        mode_note = " (modo Wi-Fi: opciones de cable ocultas)" if _hide_wired_options(picked, session) else ""
+        console.print(f"[green]Interfaz activa:[/green] [bold]{picked.name}[/bold] [{_nic_kind_label(picked)}]{mode_note}")
 
 
 def _action_export_session(console: Console, session: TerminalSession) -> None:
@@ -1883,8 +1962,17 @@ async def run_interactive_cli(console: Console | None = None) -> None:
             break
 
         option, is_help = parse_menu_input(raw_opt)
+        active_nic = _get_active_nic(session)
+        hide_wired = _hide_wired_options(active_nic, session)
         if is_help:
-            _render_help(con, option)
+            _render_help(con, option, hide_wired=hide_wired)
+            continue
+
+        if hide_wired and option in WIRED_ONLY_OPTIONS:
+            con.print(
+                f"[yellow]La opción [{option}] es exclusiva de cable Ethernet y estás usando '{active_nic.name if active_nic else 'Wi-Fi'}'. "
+                "Pulsa [bold cyan]C[/bold cyan] para cambiar a una interfaz de cable.[/yellow]"
+            )
             continue
 
         try:
