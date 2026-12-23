@@ -41,9 +41,12 @@ import com.eduardiker.theotherside.ui.theme.SignalOkContainer
 fun LinkLanScreen(
     state: UiState,
     onRefreshLink: () -> Unit,
+    onLanScopeChange: (String) -> Unit,
+    onLanSnmpCommunityChange: (String) -> Unit,
     onStartLanScan: () -> Unit,
     onFilterChange: (String) -> Unit,
     onPingHost: (String) -> Unit,
+    onAuditHost: (String) -> Unit,
     onTraceSnmpTarget: (String) -> Unit,
     onUseAsSwitchSeed: (String) -> Unit
 ) {
@@ -52,9 +55,11 @@ fun LinkLanScreen(
         val q = state.lanFilter.trim().lowercase()
         q.isEmpty() ||
             h.ip.lowercase().contains(q) ||
-            (h.hostname?.lowercase()?.contains(q) == true) ||
+            (h.displayName?.lowercase()?.contains(q) == true) ||
             (h.mac?.lowercase()?.contains(q) == true) ||
-            (h.vendor?.lowercase()?.contains(q) == true)
+            (h.vendor?.lowercase()?.contains(q) == true) ||
+            h.deviceType.lowercase().contains(q) ||
+            h.risk.label.lowercase().contains(q)
     }
 
     LazyColumn(
@@ -119,6 +124,10 @@ fun LinkLanScreen(
                                 label = { Text("Ping a GW ${link!!.gateway}") }
                             )
                             AssistChip(
+                                onClick = { onAuditHost(link!!.gateway!!) },
+                                label = { Text("Auditar GW") }
+                            )
+                            AssistChip(
                                 onClick = { onUseAsSwitchSeed(link!!.gateway!!) },
                                 label = { Text("Usar GW en SNMP") }
                             )
@@ -143,7 +152,7 @@ fun LinkLanScreen(
             }
         }
 
-        // Controles del Escáner LAN /24
+        // Controles del Perfilador Masivo / Escáner LAN 360°
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -157,22 +166,39 @@ fun LinkLanScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "Escáner de red local (/24)",
+                                text = "Perfilador Masivo LAN (360°)",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${state.lanHosts.size} equipos detectados",
+                                text = "${state.lanHosts.size} equipos · NetBIOS + SNMP + 15 puertos + riesgo",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Button(
                             onClick = onStartLanScan,
-                            enabled = !state.isScanningLan && link?.ipv4 != null
+                            enabled = !state.isScanningLan && (state.lanScopeInput.isNotBlank() || link?.ipv4 != null)
                         ) {
-                            Text(if (state.isScanningLan) "Escaneando..." else "Escanear LAN")
+                            Text(if (state.isScanningLan) "Perfilando..." else "Analizar")
                         }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.lanScopeInput,
+                            onValueChange = onLanScopeChange,
+                            label = { Text("CIDR (/24), rango (.1-50) o IPs") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.7f)
+                        )
+                        OutlinedTextField(
+                            value = state.lanSnmpCommunity,
+                            onValueChange = onLanSnmpCommunityChange,
+                            label = { Text("SNMP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f)
+                        )
                     }
 
                     if (state.isScanningLan) {
@@ -186,7 +212,7 @@ fun LinkLanScreen(
                         OutlinedTextField(
                             value = state.lanFilter,
                             onValueChange = onFilterChange,
-                            label = { Text("Filtrar IP, hostname, MAC o fabricante") },
+                            label = { Text("Filtrar IP, nombre, tipo, MAC, fabricante o CRITICO") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -200,6 +226,7 @@ fun LinkLanScreen(
             LanHostCard(
                 host = host,
                 onPing = { onPingHost(host.ip) },
+                onAudit = { onAuditHost(host.ip) },
                 onTraceSnmp = { onTraceSnmpTarget(host.mac ?: host.ip) },
                 onUseAsSwitch = { onUseAsSwitchSeed(host.ip) }
             )
@@ -220,10 +247,12 @@ private fun MetricColumn(label: String, value: String, sub: String, modifier: Mo
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LanHostCard(
     host: LanHost,
     onPing: () -> Unit,
+    onAudit: () -> Unit,
     onTraceSnmp: () -> Unit,
     onUseAsSwitch: () -> Unit
 ) {
@@ -231,53 +260,71 @@ private fun LanHostCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(host.ip, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
                     if (host.isGateway) {
                         Surface(color = SignalOkContainer, shape = MaterialTheme.shapes.extraSmall) {
                             Text(
-                                "Gateway",
+                                "GW",
                                 color = SignalOk,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
+                    RiskPill(host.risk.label, host.risk)
                 }
                 host.rttMs?.let {
                     Text("${it} ms", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium, color = SignalOk)
                 }
             }
 
-            if (!host.hostname.isNullOrBlank()) {
-                Text(host.hostname, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            val titleLine = listOfNotNull(host.deviceType, host.displayName).joinToString(" · ")
+            Text(titleLine, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+
             if (!host.mac.isNullOrBlank()) {
                 Text(
                     "${host.mac} · ${host.vendor ?: "Desconocido"}",
                     fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (host.openPorts.isNotEmpty()) {
+            if (host.highlights.isNotEmpty()) {
                 Text(
-                    "Puertos abiertos: ${host.openPorts.joinToString(", ")}",
+                    host.highlights.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (host.openPorts.isNotEmpty() || host.snmpCommunity != null) {
+                val pStr = buildString {
+                    if (host.openPorts.isNotEmpty()) append("TCP: ${host.openPorts.joinToString(", ")}")
+                    host.snmpCommunity?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append("SNMP('$it')")
+                    }
+                }
+                Text(
+                    pStr,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onPing) { Text("Ping") }
-                TextButton(onClick = onTraceSnmp) { Text("Localizar L2") }
-                TextButton(onClick = onUseAsSwitch) { Text("Es Switch") }
+                TextButton(onClick = onAudit) { Text("Ciber") }
+                TextButton(onClick = onTraceSnmp) { Text("L2") }
+                TextButton(onClick = onUseAsSwitch) { Text("Switch") }
             }
         }
     }

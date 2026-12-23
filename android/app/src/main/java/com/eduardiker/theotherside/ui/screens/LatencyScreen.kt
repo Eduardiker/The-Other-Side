@@ -49,7 +49,9 @@ fun LatencyScreen(
     onTogglePing: () -> Unit,
     onQuickPing: (String) -> Unit,
     onMtrTargetChange: (String) -> Unit,
-    onRunMtr: () -> Unit
+    onRunMtr: () -> Unit,
+    onMtuTargetChange: (String) -> Unit,
+    onRunPathMtu: () -> Unit
 ) {
     val lastSample = state.pingSamples.lastOrNull()
     val gateway = state.linkInfo?.gateway
@@ -212,6 +214,68 @@ fun LatencyScreen(
                             fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Descubrimiento Path-MTU (VPN / Fragmentación)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Descubrimiento Path-MTU (VPN / PPPoE)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Búsqueda binaria ICMP con bit DF para hallar el MTU máximo sin fragmentar y el TCP MSS recomendado.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = state.mtuTarget,
+                            onValueChange = onMtuTargetChange,
+                            label = { Text("Destino MTU") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onRunPathMtu,
+                            enabled = !state.isCheckingMtu && state.mtuTarget.isNotBlank()
+                        ) {
+                            Text(if (state.isCheckingMtu) "Midiendo..." else "Medir MTU")
+                        }
+                    }
+                    if (state.isCheckingMtu) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    state.pathMtuResult?.let { m ->
+                        val col = when {
+                            m.error != null -> SignalFault
+                            m.isWarning -> SignalWarn
+                            else -> SignalOk
+                        }
+                        if (m.pathMtu != null) {
+                            Text(
+                                text = "Path-MTU: ${m.pathMtu} B  ·  Payload: ${m.maxPayload} B  ·  MSS rec.: ${m.recommendedMss} B (${m.probesCount} sondas)",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = col,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(
+                            text = m.diagnosis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (m.error != null) SignalFault else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

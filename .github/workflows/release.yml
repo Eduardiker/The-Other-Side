@@ -101,9 +101,42 @@ jobs:
           name: linux-bin
           path: dist/TheOtherSide-linux-x64
 
+  build-android-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Run Kotlin unit tests & assemble APK
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug
+
+      - name: Rename Android APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/TheOtherSide-android.apk
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/TheOtherSide-android.apk
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows-exe, build-linux-bin]
+    needs: [build-windows-exe, build-linux-bin, build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -122,28 +155,20 @@ jobs:
         run: |
           chmod +x release-assets/TheOtherSide-linux-x64
           NOTES=$(cat <<'EOF'
-          ## The Other Side — Versión de campo (Terminal interactiva)
-
-          Ejecutable portable **ultraligero (~14 MB en Windows) sin necesidad de instalar Python**.
+          ## The Other Side — Edición Multiplataforma (Android APK + Windows + Linux)
 
           ### Descargas incluidas
-          - **`TheOtherSide-windows-x64.exe`** — Portable para Windows (CMD / PowerShell). Doble clic o CMD (*Ejecutar como Administrador* para LLDP/CDP; puedes descargar Npcap desde el menú `[D]`).
-          - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64` para LLDP/CDP y test TDR con `ethtool`).
+          - **`TheOtherSide-android.apk`** — App nativa para **Android 8.0+** (sin Termux ni root). Descárgala en el móvil e instálala directamente (*Permitir apps de orígenes desconocidos*).
+          - **`TheOtherSide-windows-x64.exe`** — Portable ultraligero (~14 MB) para Windows (CMD / PowerShell), sin necesidad de instalar Python.
+          - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64`).
 
-          ### Novedades destacadas en v0.6
-          - **`[16]` Perfilador Masivo de IPs (360°)** (ayuda `16?`):
-            - Acepta una **subred (`/24`)**, un **rango (`192.168.202.1-50`)**, **IPs pegadas** desde logs/Excel o un **archivo `.txt`/`.csv`**.
-            - Saca en paralelo toda la información posible de cada IP en pocos segundos: **RTT / TTL (SO)**, **MAC + fabricante OUI**, **DNS PTR**, **Nombre y Dominio NetBIOS (UDP/137)**, **SNMP `sysName` / `sysDescr`**, **22 puertos clave** con banners/títulos HTTP/TLS, **clasificación automática** (`Router/SW MikroTik`, `Switch / Red`, `Servidor Windows`, `Impresora`, `Cámara IP`, `Equipo AV`...), **riesgo** y **sugerencias automáticas de bastionado** (ej. comandos RouterOS).
-            - **Exportación directa a Excel (`.csv` UTF-8 con `;`)**, `.md` o `.txt`, y sincronización automática con el **Mapa de Topología `[15]`**.
-          - **Mejoras de interfaz**: ordenación numérica real de IPs (`.1, .9, .18, .111`) y truncado limpio con elipsis en la columna `Fabricante` de `[S] -> 2`.
-
-          ### Herramientas incluidas en el menú compacto (ayuda con `?` o `<opción>?`)
-          - `[1]` Auto-Test 1-Clic · `[2]` Enlace y Cable TDR · `[3]` LLDP / CDP (Switch) · `[4]` Consulta MAC / OUI
-          - `[5]` Red local (ARP) · `[6]` Ping y Multi-Ping · `[7]` Traceroute / MTR · `[8]` Saltos L2 (SNMP)
-          - `[9]` Puertos Switch (SNMP) · `[10]` Escáner Puertos TCP · `[11]` DNS y Calc. Subredes (CIDR/Wildcard)
-          - `[12]` HTTP / SSL (caducidad cert) y Wake-on-LAN · `[13]` Monitor Cable / Flaps
-          - `[14]` Wi-Fi y Path-MTU · `[15]` Mapa de Topología (ASCII/Mermaid) · `[16]` Perfilar IPs (Masivo 360° + Excel)
-          - `[S]` Ciber / Auditoría defensiva · `[C]` NIC · `[D]` Complementos · `[E]` Exportar `.md`/`.txt`
+          ### Novedades destacadas en v0.7 (Gran actualización Android APK)
+          - **Nueva barra de 5 pestañas en Android (`LAN 360°`, `Ciber`, `MAC`, `Ping/MTU`, `Herram.`):**
+            1. **`LAN 360°` (Perfilador Masivo de IPs):** acepta `/24`, rangos (`192.168.202.1-50`) o IPs pegadas; consulta **NetBIOS UDP/137** (obtiene nombre Windows, dominio y MAC real incluso en Android 10+ donde SELinux bloquea `/proc/net/arp`), **SNMP `sysName`/`sysDescr`**, 15 puertos clave, clasificación automática del dispositivo y badge de riesgo.
+            2. **`Ciber` (Auditoría Defensiva):** audita 1 equipo o toda una LAN `/24` detectando puertos de riesgo (Telnet, FTP, SMB, RDP, VNC, Docker, BD, Winbox), SSHv1 y **SNMP por defecto (`public`/`private`)**, con recomendaciones y comandos de bastionado RouterOS listos para copiar con 1 toque.
+            3. **`Ping/MTU`:** ping continuo con gráfica en vivo, Traceroute/MTR y nuevo **Descubrimiento Path-MTU** (búsqueda binaria DF para detectar PPPoE 1492 o túneles VPN y calcular TCP MSS).
+            4. **`Herram.`:** **SNMP L2** (saltos entre switches), **Calculadora CIDR / Wildcard / Subredes** offline, **Inspector HTTP / Certificado SSL** (días hasta caducidad, soporta autofirmados) y **Wake-on-LAN**.
+            5. **Compartir informes desde el móvil:** exporta a **Markdown (con diagrama Mermaid `flowchart LR`)** o **CSV para Excel**.
           EOF
           )
 

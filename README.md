@@ -69,12 +69,17 @@ python -m the_other_side
 
 ---
 
-## App nativa para Android (.apk en Kotlin)
+## App nativa para Android (`.apk` en Kotlin + Jetpack Compose)
 
-En la carpeta `android/` se incluye una aplicación nativa para **Android 8.0+ (API 26+)** construida con **Kotlin + Jetpack Compose** (sin Termux ni root), con enlace USB-C Ethernet/Wi-Fi, escáner LAN `/24`, consulta MAC/OUI, Ping/MTR en vivo y traza SNMPv2c L2 entre switches.
+En la carpeta `android/` se incluye la aplicación nativa para **Android 8.0+ (API 26+)** (sin Termux ni root), descargable directamente como **`TheOtherSide-android.apk`** en cada Release de GitHub:
 
-- **Desde GitHub Actions**: cada push en `android/` ejecuta los tests unitarios y publica el artefacto `TheOtherSide-android-debug-apk`.
-- **En local**:
+- **`LAN 360°`**: enlace Ethernet USB-C/Wi-Fi + **Perfilador Masivo de IPs** (`/24`, rangos `.1-50` o IPs pegadas) con NetBIOS UDP/137 (saca nombre/dominio/MAC incluso en Android 10+), SNMP, 15 puertos, clasificación de equipo y badge de riesgo.
+- **`Ciber`**: auditoría defensiva de 1 equipo o LAN `/24` (puertos inseguros, SSHv1, SNMP `public`/`private`) con recomendaciones y comandos RouterOS copiables.
+- **`MAC`**: consulta individual o por lotes de fabricantes OUI (base offline + API online).
+- **`Ping/MTU`**: monitor en vivo con gráfica Canvas, Traceroute/MTR y **Descubrimiento Path-MTU** (VPN/PPPoE).
+- **`Herram.`**: trazador **SNMP L2** entre switches, **Calculadora CIDR/Wildcard**, **Inspector HTTP/SSL** (días hasta caducidad) y **Wake-on-LAN**, con exportación compartible a **Markdown+Mermaid** y **CSV para Excel**.
+
+- **Compilar en local**:
   ```bash
   cd android && gradle testDebugUnitTest assembleDebug
   ```
