@@ -6,6 +6,12 @@ import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from the_other_side.services.topology import (
+    build_topology_model,
+    render_topology_ascii,
+    render_topology_mermaid,
+)
+
 
 def build_markdown_report(payload: dict[str, Any]) -> str:
     """Genera un informe técnico en Markdown listo para adjuntar a un ticket o incidencia."""
@@ -339,6 +345,61 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
             lines.append("- Ningún equipo respondió a las comunidades SNMP por defecto (`public`/`private`).")
             lines.append("")
 
+    path_mtu = payload.get("path_mtu")
+    if isinstance(path_mtu, dict) and path_mtu.get("target"):
+        lines.extend([
+            f"## Descubrimiento Path-MTU (`{path_mtu.get('target')}` — {path_mtu.get('resolved_ip') or 'N/D'})",
+            "",
+            f"- **Path-MTU máximo sin fragmentar:** `{path_mtu.get('path_mtu') or 'N/D'} bytes` (Payload máx.: `{path_mtu.get('max_payload') or '—'} B` · TCP MSS recomendado: `{path_mtu.get('recommended_mss') or '—'} B`)",
+            f"- **Diagnóstico:** {path_mtu.get('diagnosis') or '—'}",
+            "",
+        ])
+
+    wifi_scan = payload.get("wifi_scan")
+    if isinstance(wifi_scan, dict) and wifi_scan.get("networks") is not None:
+        wsum = wifi_scan.get("summary") or {}
+        lines.extend([
+            "## Analizador Wi-Fi (Canales, Señal y Seguridad)",
+            "",
+            f"- **APs detectados:** {wsum.get('total_aps', 0)} ({wsum.get('unique_ssids', 0)} SSIDs) · **Canal más saturado:** `{wsum.get('busiest_channel') or '—'}` · **Canal 2.4 GHz recomendado:** `{wsum.get('recommended_24_channel') or '—'}` · **Redes inseguras/legacy:** `{wsum.get('insecure_count', 0)}`",
+            "",
+        ])
+        wnets = wifi_scan.get("networks") or []
+        if wnets:
+            lines.extend([
+                "| SSID | BSSID | Fabricante | Banda / Canal | Señal | Seguridad |",
+                "|---|---|---|---|---|---|",
+            ])
+            for w in wnets[:40]:
+                ssid = str(w.get("ssid") or "<Oculta>").replace("|", "/")
+                mark = " *(conectada)*" if w.get("in_use") else ""
+                lines.append(
+                    f"| {ssid}{mark} | `{w.get('bssid')}` | {w.get('vendor') or '—'} | {w.get('band')} / ch{w.get('channel') or '—'} | {w.get('signal_dbm')} dBm ({w.get('signal_pct')}%) | `{w.get('security_level')}` {w.get('security')} |"
+                )
+            lines.append("")
+
+    topo = payload.get("topology")
+    if isinstance(topo, dict) and topo.get("mermaid"):
+        lines.extend([
+            "## Mapa de Topología de Red",
+            "",
+            "```mermaid",
+            str(topo["mermaid"]).strip(),
+            "```",
+            "",
+        ])
+    else:
+        auto_model = build_topology_model(payload)
+        if auto_model.get("has_rich_data"):
+            lines.extend([
+                "## Mapa de Topología de Red (Auto-generado)",
+                "",
+                "```mermaid",
+                render_topology_mermaid(auto_model),
+                "```",
+                "",
+            ])
+
     return "\n".join(lines).strip() + "\n"
 
 
@@ -587,6 +648,47 @@ def build_text_report(payload: dict[str, Any]) -> str:
         else:
             lines.append("  Ningun equipo respondio a 'public' ni 'private'.")
         lines.append("")
+
+    path_mtu = payload.get("path_mtu")
+    if isinstance(path_mtu, dict) and path_mtu.get("target"):
+        lines.append(f"[DESCUBRIMIENTO PATH-MTU -> {path_mtu.get('target')} ({path_mtu.get('resolved_ip') or 'N/D'})]")
+        lines.append(sub)
+        lines.append(
+            f"  Path-MTU: {path_mtu.get('path_mtu') or 'N/D'} B | Payload max: {path_mtu.get('max_payload') or '-'} B | MSS rec.: {path_mtu.get('recommended_mss') or '-'} B"
+        )
+        lines.append(f"  Diagnostico: {path_mtu.get('diagnosis') or '-'}")
+        lines.append("")
+
+    wifi_scan = payload.get("wifi_scan")
+    if isinstance(wifi_scan, dict) and wifi_scan.get("networks") is not None:
+        wsum = wifi_scan.get("summary") or {}
+        lines.append("[ANALIZADOR WI-FI]")
+        lines.append(sub)
+        lines.append(
+            f"  APs: {wsum.get('total_aps', 0)} ({wsum.get('unique_ssids', 0)} SSIDs) | Mas saturado: {wsum.get('busiest_channel') or '-'} | Rec. 2.4G: ch{wsum.get('recommended_24_channel') or '-'}"
+        )
+        for w in (wifi_scan.get("networks") or [])[:40]:
+            mark = "*" if w.get("in_use") else " "
+            lines.append(
+                f"  {mark} {str(w.get('ssid') or '<Oculta>')[:20]:20s} | {str(w.get('bssid')):17s} | ch{str(w.get('channel') or '-'):>3s} ({w.get('band'):7s}) | {w.get('signal_dbm'):>4} dBm | {w.get('security_level')} {w.get('security')}"
+            )
+        lines.append("")
+
+    topo = payload.get("topology")
+    if isinstance(topo, dict) and topo.get("ascii"):
+        lines.append("[MAPA DE TOPOLOGIA DE RED]")
+        lines.append(sub)
+        for tline in str(topo["ascii"]).splitlines():
+            lines.append(f"  {tline}")
+        lines.append("")
+    else:
+        auto_model = build_topology_model(payload)
+        if auto_model.get("has_rich_data"):
+            lines.append("[MAPA DE TOPOLOGIA DE RED]")
+            lines.append(sub)
+            for tline in render_topology_ascii(auto_model).splitlines():
+                lines.append(f"  {tline}")
+            lines.append("")
 
     return "\n".join(lines).strip() + "\n"
 

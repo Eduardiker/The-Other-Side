@@ -31,6 +31,7 @@ from the_other_side.models import (
 )
 from the_other_side.services.autotest import run_port_autotest
 from the_other_side.services.discovery import listen_lldp_cdp, scan_arp_neighbors
+from the_other_side.services.field_diagnostics import discover_path_mtu, scan_wifi_networks
 from the_other_side.services.interfaces import is_admin_user, list_interfaces, run_cable_diagnostics
 from the_other_side.services.latency import run_traceroute, sanitize_target, stream_ping
 from the_other_side.services.mac_oui import mac_oui_service
@@ -48,6 +49,11 @@ from the_other_side.services.security_audit import (
     audit_snmp_defaults_batch,
 )
 from the_other_side.services.snmp_l2 import inspect_switch_ports, trace_l2_switches
+from the_other_side.services.topology import (
+    build_topology_model,
+    render_topology_ascii,
+    render_topology_mermaid,
+)
 
 MAC_EXTRACT_RE = re.compile(
     r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b|"
@@ -150,6 +156,20 @@ HELP_DOCS: dict[str, dict[str, str]] = {
         "detail": "Comprueba la interfaz activa cada 0,5 s registrando con hora exacta cualquier caída UP/DOWN (flap), bajada de velocidad (ej. 1000M -> 100M) o incremento en los contadores de errores RX/TX.",
         "req": "Sin requisitos especiales.",
         "tip": "Enciéndelo mientras mueves un latiguillo o conector RJ-45 sospechoso para cazar malos contactos.",
+    },
+    "14": {
+        "title": "Wi-Fi y Path-MTU",
+        "short": "Analizador Wi-Fi (canales/señal/seguridad) + Path-MTU (VPN/fragmentación).",
+        "detail": "Subopción 1 (Wi-Fi): escanea SSIDs/BSSIDs cercanos con fabricante OUI, señal (dBm/%), seguridad (alerta Open/WEP/TKIP) y saturación de canales recomendando el mejor canal 2.4 GHz (1, 6 u 11). Subopción 2 (Path-MTU): búsqueda binaria ICMP con bit DF para hallar el MTU máximo sin fragmentar (1500, 1492 PPPoE, túneles VPN IPSec/WireGuard o Jumbo 9000) y el TCP MSS recomendado.",
+        "req": "Wi-Fi: adaptador Wi-Fi activo (Windows `netsh` / Linux `nmcli`). Path-MTU: destino con ICMP permitido.",
+        "tip": "Si una VPN conecta pero las webs HTTPS o RDP se quedan colgados, usa Path-MTU para detectar fragmentación.",
+    },
+    "15": {
+        "title": "Mapa de Topología",
+        "short": "Dibuja el mapa de red en ASCII y genera diagrama Mermaid para informes .md.",
+        "detail": "Combina automáticamente todos los hallazgos de la sesión (NIC local, switch LLDP/CDP con puerto/VLAN, saltos SNMP L2, Gateway, ruta Traceroute L3, vecinos ARP, Wi-Fi conectado y alertas de [S] Ciber) en un árbol ASCII para terminal/.txt y un diagrama `mermaid` listo para GitHub, Obsidian o documentación en .md.",
+        "req": "Sin requisitos especiales (si no has ejecutado pruebas aún, ofrece un barrido ARP rápido).",
+        "tip": "Ejecuta primero [1], [3] o [5] y luego [15] para sacar un plano listo para adjuntar al ticket.",
     },
     "s": {
         "title": "Ciber / Auditoría defensiva",
@@ -321,14 +341,16 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
         ("5", "Red local (ARP)"),
         ("6", "Ping y Multi-Ping"),
         ("7", "Traceroute / MTR"),
+        ("8", "Saltos L2 (SNMP)"),
     ]
     right_items = [
-        ("8", "Saltos L2 (SNMP)"),
         ("9", "Puertos Switch (SNMP)"),
         ("10", "Escáner Puertos TCP"),
         ("11", "DNS y Calc. Subredes"),
         ("12", "HTTP / SSL y Wake-on-LAN"),
         ("13", "Monitor Cable / Flaps"),
+        ("14", "Wi-Fi y Path-MTU"),
+        ("15", "Mapa de Topología"),
         ("S", "Ciber / Auditoría"),
     ]
 
@@ -362,13 +384,13 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
 
 
 def _render_help(console: Console, topic: str) -> None:
-    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `11?`, `s?`, `d?`)."""
+    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `14?`, `s?`, `d?`)."""
     if topic == "?":
-        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3? o s?)", box=box.SIMPLE_HEAVY, expand=True)
+        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3?, 14? o s?)", box=box.SIMPLE_HEAVY, expand=True)
         tbl.add_column("Opción", style="bold yellow", width=8, justify="center")
         tbl.add_column("Herramienta", style="bold", width=26)
         tbl.add_column("Resumen")
-        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "s", "c", "d", "e", "0"):
+        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "s", "c", "d", "e", "0"):
             doc = HELP_DOCS[key]
             tbl.add_row(key.upper(), doc["title"], doc["short"])
         console.print(tbl)
@@ -1450,6 +1472,168 @@ async def _action_cyber_menu(console: Console, session: TerminalSession) -> None
 
 
 # ---------------------------------------------------------------------------
+# [14] Wi-Fi y Path-MTU  |  [15] Mapa de Topología
+# ---------------------------------------------------------------------------
+
+async def _action_wifi_and_mtu(console: Console, session: TerminalSession) -> None:
+    """Submenú rápido: Analizador Wi-Fi (canales/señal/seguridad) o Path-MTU (VPN/fragmentación)."""
+    mode = Prompt.ask(
+        "[1] Analizador Wi-Fi (canales/señal/seguridad)  /  [2] Path-MTU (VPN/fragmentación)",
+        choices=["1", "2"],
+        default="1",
+    )
+
+    if mode == "1":
+        with console.status("[cyan]Escaneando redes Wi-Fi cercanas...[/cyan]"):
+            res = await scan_wifi_networks()
+
+        for w in res.get("warnings") or []:
+            console.print(f"[yellow]{w}[/yellow]")
+
+        wsum = res["summary"]
+        ch24_str = ", ".join(f"ch{k}:{v}" for k, v in (wsum.get("channels_24") or {}).items()) or "—"
+        ch5_str = ", ".join(f"ch{k}:{v}" for k, v in (wsum.get("channels_5") or {}).items()) or "—"
+        insec_col = "bold red" if wsum.get("insecure_count") else "green"
+
+        panel_body = (
+            f"[bold]APs detectados:[/bold] {wsum['total_aps']} ({wsum['unique_ssids']} SSIDs)  |  "
+            f"[bold]Más saturado:[/bold] {wsum.get('busiest_channel') or '—'}  |  "
+            f"[bold]Rec. 2.4 GHz:[/bold] [bold green]ch{wsum['recommended_24_channel']}[/bold green]\n"
+            if wsum.get("recommended_24_channel")
+            else f"[bold]APs detectados:[/bold] {wsum['total_aps']} ({wsum['unique_ssids']} SSIDs)  |  "
+            f"[bold]Más saturado:[/bold] {wsum.get('busiest_channel') or '—'}\n"
+        )
+        panel_body += (
+            f"[dim]Canales 2.4G:[/dim] {ch24_str}   [dim]Canales 5G:[/dim] {ch5_str}\n"
+            f"[bold]Redes abiertas/legacy:[/bold] [{insec_col}]{wsum.get('insecure_count', 0)}[/{insec_col}]  |  "
+            f"[dim]Fuente: {res['source']} ({res['duration_ms']} ms)[/dim]"
+        )
+        console.print(Panel(panel_body, title="Analizador Wi-Fi", border_style="cyan", box=box.ROUNDED))
+
+        if res["networks"]:
+            sec_colors = {"OPTIMO": "bold green", "OK": "cyan", "MEDIO": "yellow", "CRITICO": "bold red"}
+            tbl = Table(box=box.ROUNDED, expand=True)
+            tbl.add_column("SSID", style="bold", width=20)
+            tbl.add_column("BSSID / Fabr.", width=20)
+            tbl.add_column("Banda/Ch", width=11)
+            tbl.add_column("Señal", width=12)
+            tbl.add_column("Seguridad")
+            for net in res["networks"][:30]:
+                sc = sec_colors.get(net["security_level"], "white")
+                sig_col = "green" if net["signal_pct"] >= 70 else ("yellow" if net["signal_pct"] >= 40 else "red")
+                ssid_txt = f"[bold green]*[/bold green] {net['ssid']}" if net.get("in_use") else net["ssid"]
+                bssid_txt = f"{net['bssid']}\n[dim]{net['vendor'][:19]}[/dim]"
+                tbl.add_row(
+                    ssid_txt[:22],
+                    bssid_txt,
+                    f"{net['band']}\nch{net['channel'] or '—'}",
+                    f"[{sig_col}]{net['signal_dbm']} dBm\n({net['signal_pct']}%)[/{sig_col}]",
+                    f"[{sc}]{net['security_level']}[/{sc}]\n[dim]{net['security'][:20]}[/dim]",
+                )
+            console.print(tbl)
+
+        session.results["wifi_scan"] = res
+        _offer_export(console, session, {"wifi_scan": res}, prefix="wifi-scan")
+        return
+
+    # Subopción 2: Path-MTU Discovery
+    nic = _get_active_nic(session)
+    default_target = "1.1.1.1" if (nic and nic.gateway) else "127.0.0.1"
+    target = Prompt.ask("IP o host destino para medir Path-MTU", default=default_target).strip()
+    if not target:
+        return
+    mtu_mode = Prompt.ask("Límite superior: [1] Estándar (1500 B) / [2] Jumbo Frames (9000 B)", choices=["1", "2"], default="1")
+    max_mtu = 9000 if mtu_mode == "2" else 1500
+
+    with console.status(f"[cyan]Midiendo Path-MTU (bit DF) hacia {target}...[/cyan]"):
+        res = await discover_path_mtu(target, max_mtu=max_mtu)
+
+    st = res["status"]
+    col = "green" if st == "ok" else ("yellow" if st == "warn" else "red")
+    if res.get("path_mtu"):
+        body = (
+            f"[bold]Destino:[/bold] {res['target']} ({res['resolved_ip']})  |  "
+            f"[bold]Path-MTU:[/bold] [bold {col}]{res['path_mtu']} bytes[/bold {col}]  |  "
+            f"[bold]Payload máx.:[/bold] {res['max_payload']} B\n"
+            f"[bold]TCP MSS recomendado:[/bold] [cyan]{res['recommended_mss']} bytes[/cyan]  |  "
+            f"[dim]{len(res['probes'])} sondas en {res['duration_ms']} ms[/dim]\n"
+            f"[bold]Diagnóstico:[/bold] {res['diagnosis']}"
+        )
+    else:
+        body = f"[bold red]{res['diagnosis']}[/bold red]"
+    console.print(Panel(body, title="Descubrimiento Path-MTU", border_style=col, box=box.ROUNDED))
+
+    if res["probes"]:
+        tbl = Table(title="Sondas DF (búsqueda binaria)", box=box.SIMPLE_HEAVY, expand=True)
+        tbl.add_column("#", width=4, justify="right")
+        tbl.add_column("Payload", width=10, justify="right")
+        tbl.add_column("MTU", width=10, justify="right")
+        tbl.add_column("Estado", width=16)
+        tbl.add_column("RTT", width=10, justify="right")
+        for idx, p in enumerate(res["probes"], start=1):
+            st_lbl = "[green]OK[/green]" if p["ok"] else f"[red]{p['reason']}[/red]"
+            rtt = f"{p['rtt_ms']} ms" if p.get("rtt_ms") is not None else "—"
+            tbl.add_row(str(idx), f"{p['payload']} B", f"{p['mtu']} B", st_lbl, rtt)
+        console.print(tbl)
+
+    session.results["path_mtu"] = res
+    _offer_export(console, session, {"path_mtu": res}, prefix=f"path-mtu-{sanitize_target(target)}")
+
+
+async def _action_topology_map(console: Console, session: TerminalSession) -> None:
+    """Genera el mapa de topología de la sesión en ASCII (terminal/.txt) y Mermaid (.md)."""
+    nic = _get_active_nic(session)
+    has_any = any(
+        session.results.get(k)
+        for k in ("neighbors", "arp_entries", "snmp_trace", "traceroute", "autotest", "wifi_scan")
+    )
+
+    if not has_any and nic:
+        quick = Prompt.ask(
+            "Aún no hay vecinos en esta sesión. ¿Leer ARP/Gateway local rápido primero? (s/n)",
+            default="s",
+        ).strip().lower()
+        if quick in ("s", "si", "sí", "y", "yes"):
+            with console.status("[cyan]Leyendo tabla ARP y Gateway local...[/cyan]"):
+                arp_res = await scan_arp_neighbors(interface=nic.name, active_scan=False, allow_online_oui=False)
+                session.results["arp_entries"] = [e.model_dump() for e in arp_res.entries]
+
+    nic_meta = (
+        {
+            "name": nic.name,
+            "ipv4": nic.ipv4[0] if nic.ipv4 else None,
+            "mac": nic.mac,
+            "speed_mbps": nic.speed_mbps,
+            "gateway": nic.gateway,
+        }
+        if nic
+        else None
+    )
+
+    model = build_topology_model(session.build_payload(), nic_meta=nic_meta)
+    ascii_map = render_topology_ascii(model)
+    mermaid_map = render_topology_mermaid(model)
+
+    console.print(
+        Panel(
+            Text(ascii_map),
+            title="[bold cyan]Mapa de Topología de Red (ASCII)[/bold cyan]",
+            subtitle="[dim]Al exportar a .md incluye el diagrama Mermaid interactivo[/dim]",
+            border_style="cyan",
+            box=box.ROUNDED,
+        )
+    )
+
+    show_mmd = Prompt.ask("¿Ver también el código Mermaid en pantalla? (s/n)", default="n").strip().lower()
+    if show_mmd in ("s", "si", "sí", "y", "yes"):
+        console.print(Panel(Text(mermaid_map), title="Diagrama Mermaid (flowchart LR)", border_style="green", box=box.ROUNDED))
+
+    topo_payload = {"ascii": ascii_map, "mermaid": mermaid_map, "has_rich_data": model["has_rich_data"]}
+    session.results["topology"] = topo_payload
+    _offer_export(console, session, {"topology": topo_payload}, prefix="topologia-red")
+
+
+# ---------------------------------------------------------------------------
 # Bucle interactivo principal
 # ---------------------------------------------------------------------------
 
@@ -1505,6 +1689,10 @@ async def run_interactive_cli(console: Console | None = None) -> None:
                 await _action_http_ssl_and_wol(con, session)
             elif option == "13":
                 await _action_link_flap_monitor(con, session)
+            elif option == "14":
+                await _action_wifi_and_mtu(con, session)
+            elif option == "15":
+                await _action_topology_map(con, session)
             elif option == "s":
                 await _action_cyber_menu(con, session)
             elif option == "c":
