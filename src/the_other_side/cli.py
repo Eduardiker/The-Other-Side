@@ -346,7 +346,7 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
     nic = _get_active_nic(session)
     hide_wired = _hide_wired_options(nic, session)
 
-    # Barra superior de configuración / interfaz activa
+    # Barra superior de configuración / interfaz activa (único sitio de [C], sin duplicar en el pie)
     if nic:
         kind = _nic_kind_label(nic)
         badge = "Inalámbrica" if nic.is_wireless else kind
@@ -357,12 +357,12 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
         cfg_line = (
             f"[bold cyan]\\[C][/bold cyan] [bold]{nic.name}[/bold] "
             f"[{kind_style}]({badge})[/{kind_style}] {st_lbl} {_format_speed(nic.speed_mbps)} · "
-            f"{ip_lbl}  |  [dim]GW:[/dim] {gw_lbl}"
+            f"{ip_lbl} | [dim]GW:[/dim] {gw_lbl}"
         )
-        cfg_title = f"[bold cyan]Config \\[C] · Modo {'Inalámbrico (Wi-Fi)' if hide_wired else kind}[/bold cyan]"
+        cfg_title = f"[bold cyan]Configuración · Modo {'Inalámbrico (Wi-Fi)' if hide_wired else kind}[/bold cyan]"
     else:
         cfg_line = "[bold cyan]\\[C][/bold cyan] [red]Sin interfaz activa[/red] (pulsa C para configurar)"
-        cfg_title = "[bold cyan]Config \\[C][/bold cyan]"
+        cfg_title = "[bold cyan]Configuración[/bold cyan]"
 
     console.print(
         Panel(
@@ -434,7 +434,6 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
 
     res_count = len(session.results)
     footer = (
-        f"[bold cyan]\\[C][/bold cyan] Config  "
         f"[bold cyan]\\[D][/bold cyan] Descargas  "
         f"[bold cyan]\\[E][/bold cyan] Exportar({res_count})  "
         f"[bold green]\\[?][/bold green] Ayuda  "
@@ -1956,7 +1955,7 @@ async def run_interactive_cli(console: Console | None = None) -> None:
         con.print()
         _render_main_menu(con, session)
         try:
-            raw_opt = Prompt.ask("\nOpción (o ej: 3? para ayuda)", default="0")
+            raw_opt = Prompt.ask("\nOpción (ej: 16? ayuda)", default="0")
         except (KeyboardInterrupt, EOFError):
             con.print("\n[cyan]Hasta pronto.[/cyan]")
             break

@@ -133,25 +133,31 @@ def test_detect_is_wireless_and_adaptive_wifi_menu(monkeypatch) -> None:
 
     monkeypatch.setattr(cli_mod, "list_interfaces", lambda: [wifi_nic, eth_nic])
 
-    # 1. En interfaz Wi-Fi: aparece barra superior Config [C] y se ocultan opciones de cable (2, 3, 13)
+    # 1. En interfaz Wi-Fi: aparece barra superior Configuración con [C] UNA sola vez y se ocultan opciones de cable (2, 3, 13)
+    import re
     sess = cli_mod.TerminalSession(selected_interface="Wi-Fi")
     buf_wifi = StringIO()
     cli_mod._render_main_menu(Console(file=buf_wifi, width=80, force_terminal=False), sess)
     out_wifi = buf_wifi.getvalue()
-    assert "Config [C]" in out_wifi
-    assert "Modo Inalámbrico (Wi-Fi)" in out_wifi
+    assert "Configuración · Modo Inalámbrico (Wi-Fi)" in out_wifi
+    assert out_wifi.count("[C]") == 1
     assert "Enlace y Cable TDR" not in out_wifi
     assert "LLDP / CDP (Switch)" not in out_wifi
     assert "Monitor Cable / Flaps" not in out_wifi
     assert "Wi-Fi y Path-MTU" in out_wifi
     assert "Perfilar IPs (Masivo 360°)" in out_wifi
+    wifi_keys = re.findall(r"\[\s*([0-9]+|[A-Z?])\]", out_wifi)
+    assert len(wifi_keys) == len(set(wifi_keys)), f"Claves duplicadas en Wi-Fi: {wifi_keys}"
 
-    # 2. Al cambiar a Ethernet (Cable): reaparecen las opciones de cable (2, 3, 13)
+    # 2. Al cambiar a Ethernet (Cable): [C] sigue apareciendo UNA sola vez y reaparecen las opciones de cable (2, 3, 13)
     sess.selected_interface = "Ethernet"
     buf_eth = StringIO()
     cli_mod._render_main_menu(Console(file=buf_eth, width=80, force_terminal=False), sess)
     out_eth = buf_eth.getvalue()
-    assert "Modo Cable" in out_eth
+    assert "Configuración · Modo Cable" in out_eth
+    assert out_eth.count("[C]") == 1
     assert "Enlace y Cable TDR" in out_eth
     assert "LLDP / CDP (Switch)" in out_eth
     assert "Monitor Cable / Flaps" in out_eth
+    eth_keys = re.findall(r"\[\s*([0-9]+|[A-Z?])\]", out_eth)
+    assert len(eth_keys) == len(set(eth_keys)), f"Claves duplicadas en Cable: {eth_keys}"
