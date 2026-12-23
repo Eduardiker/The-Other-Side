@@ -35,6 +35,7 @@ from the_other_side.services.field_diagnostics import discover_path_mtu, scan_wi
 from the_other_side.services.interfaces import is_admin_user, list_interfaces, run_cable_diagnostics
 from the_other_side.services.latency import run_traceroute, sanitize_target, stream_ping
 from the_other_side.services.mac_oui import mac_oui_service
+from the_other_side.services.mass_profiler import profile_ips_batch
 from the_other_side.services.net_utils import (
     calculate_subnet,
     inspect_http_tls,
@@ -42,7 +43,7 @@ from the_other_side.services.net_utils import (
     snapshot_link_state,
 )
 from the_other_side.services.port_tools import run_dns_check, scan_tcp_ports, send_wake_on_lan
-from the_other_side.services.reporting import save_report_file
+from the_other_side.services.reporting import save_mass_profile_csv, save_report_file
 from the_other_side.services.security_audit import (
     audit_host_exposure,
     audit_lan_exposure,
@@ -170,6 +171,13 @@ HELP_DOCS: dict[str, dict[str, str]] = {
         "detail": "Combina automáticamente todos los hallazgos de la sesión (NIC local, switch LLDP/CDP con puerto/VLAN, saltos SNMP L2, Gateway, ruta Traceroute L3, vecinos ARP, Wi-Fi conectado y alertas de [S] Ciber) en un árbol ASCII para terminal/.txt y un diagrama Mermaid listo para GitHub, Obsidian o documentación en .md.",
         "req": "Sin requisitos especiales (si no has ejecutado pruebas aún, ofrece un barrido ARP rápido).",
         "tip": "Ejecuta primero [1], [3] o [5] y luego [15] para sacar un plano listo para adjuntar al ticket.",
+    },
+    "16": {
+        "title": "Perfilar IPs (Masivo 360°)",
+        "short": "Saca toda la info posible en paralelo de muchas IPs (MAC, NetBIOS, SNMP, puertos, riesgo) + Excel .csv.",
+        "detail": "Acepta una subred CIDR (/24), rango (192.168.1.1-50), lista pegada o archivo .txt/.csv. En pocos segundos analiza cada IP en paralelo: RTT/TTL (SO), MAC + fabricante OUI, DNS PTR, nombre/dominio NetBIOS (UDP/137), SNMP sysName/sysDescr, 22 puertos clave con banners/HTTP/TLS, clasificación automática del dispositivo, nivel de riesgo y comandos de bastionado.",
+        "req": "Sin dependencias extra ni privilegios obligatorios (usar en redes propias o autorizadas).",
+        "tip": "Permite exportar directo a Excel (.csv UTF-8), .md o .txt, y alimenta automáticamente el Mapa de Topología [15].",
     },
     "s": {
         "title": "Ciber / Auditoría defensiva",
@@ -342,15 +350,17 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
         ("6", "Ping y Multi-Ping"),
         ("7", "Traceroute / MTR"),
         ("8", "Saltos L2 (SNMP)"),
+        ("9", "Puertos Switch (SNMP)"),
     ]
     right_items = [
-        ("9", "Puertos Switch (SNMP)"),
         ("10", "Escáner Puertos TCP"),
         ("11", "DNS y Calc. Subredes"),
         ("12", "HTTP / SSL y Wake-on-LAN"),
         ("13", "Monitor Cable / Flaps"),
         ("14", "Wi-Fi y Path-MTU"),
         ("15", "Mapa de Topología"),
+        ("16", "Perfilar IPs (Masivo 360°)"),
+        ("", ""),
         ("S", "Ciber / Auditoría"),
     ]
 
@@ -358,6 +368,8 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
         left_cell = f"[bold yellow]\\[{lk:>2}][/bold yellow] {lt}" if lk else ""
         if rk == "S":
             right_cell = f"[bold magenta]\\[{rk:>2}][/bold magenta] [bold]{rt}[/bold]"
+        elif rk == "16":
+            right_cell = f"[bold cyan]\\[{rk:>2}][/bold cyan] [bold]{rt}[/bold]"
         else:
             right_cell = f"[bold yellow]\\[{rk:>2}][/bold yellow] {rt}" if rk else ""
         grid.add_row(left_cell, right_cell)
@@ -384,13 +396,13 @@ def _render_main_menu(console: Console, session: TerminalSession) -> None:
 
 
 def _render_help(console: Console, topic: str) -> None:
-    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `14?`, `s?`, `d?`)."""
+    """Muestra ayuda general (`?`) o ayuda contextual detallada de una opción (`3?`, `16?`, `s?`, `d?`)."""
     if topic == "?":
-        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3?, 14? o s?)", box=box.SIMPLE_HEAVY, expand=True)
+        tbl = Table(title="Ayuda rápida (escribe <opción>? para detalles, ej: 3?, 16? o s?)", box=box.SIMPLE_HEAVY, expand=True)
         tbl.add_column("Opción", style="bold yellow", width=8, justify="center")
         tbl.add_column("Herramienta", style="bold", width=26)
         tbl.add_column("Resumen")
-        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "s", "c", "d", "e", "0"):
+        for key in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "s", "c", "d", "e", "0"):
             doc = HELP_DOCS[key]
             tbl.add_row(key.upper(), doc["title"], doc["short"])
         console.print(tbl)
@@ -1406,9 +1418,9 @@ async def _action_cyber_menu(console: Console, session: TerminalSession) -> None
 
             if res["hosts"]:
                 tbl = Table(box=box.ROUNDED, expand=True)
-                tbl.add_column("IP", style="bold cyan", width=15)
-                tbl.add_column("Riesgo", width=9)
-                tbl.add_column("Fabricante", width=18)
+                tbl.add_column("IP", style="bold cyan", width=15, no_wrap=True)
+                tbl.add_column("Riesgo", width=8, no_wrap=True)
+                tbl.add_column("Fabricante", max_width=24, overflow="ellipsis", no_wrap=True)
                 tbl.add_column("Servicios expuestos")
                 for h in res["hosts"]:
                     rc = _SEV_STYLE.get(h["overall_risk"], "white")
@@ -1419,7 +1431,7 @@ async def _action_cyber_menu(console: Console, session: TerminalSession) -> None
                     tbl.add_row(
                         h.get("resolved_ip") or h["target"],
                         f"[{rc}]{h['overall_risk']}[/{rc}]",
-                        (h.get("vendor") or "—")[:18],
+                        h.get("vendor") or "—",
                         svcs,
                     )
                 console.print(tbl)
@@ -1585,7 +1597,7 @@ async def _action_topology_map(console: Console, session: TerminalSession) -> No
     nic = _get_active_nic(session)
     has_any = any(
         session.results.get(k)
-        for k in ("neighbors", "arp_entries", "snmp_trace", "traceroute", "autotest", "wifi_scan")
+        for k in ("neighbors", "arp_entries", "snmp_trace", "traceroute", "autotest", "wifi_scan", "mass_profile")
     )
 
     if not has_any and nic:
@@ -1631,6 +1643,122 @@ async def _action_topology_map(console: Console, session: TerminalSession) -> No
     topo_payload = {"ascii": ascii_map, "mermaid": mermaid_map, "has_rich_data": model["has_rich_data"]}
     session.results["topology"] = topo_payload
     _offer_export(console, session, {"topology": topo_payload}, prefix="topologia-red")
+
+
+async def _action_mass_ip_profiler(console: Console, session: TerminalSession) -> None:
+    """Perfilador masivo de IPs 360°: saca MAC, NetBIOS, PTR, SNMP, puertos, banners, tipo y riesgo en paralelo."""
+    nic = _get_active_nic(session)
+    default_scope = "192.168.1.0/24"
+    if nic and nic.ipv4:
+        octets = nic.ipv4[0].split(".")
+        if len(octets) == 4:
+            default_scope = f"{octets[0]}.{octets[1]}.{octets[2]}.0/24"
+
+    console.print("[dim]Acepta CIDR (/24), rango (192.168.1.1-50), IPs pegadas separadas por coma/espacio o ruta a archivo .txt/.csv[/dim]")
+    raw_targets = Prompt.ask("IPs / Subred / Rango / Archivo", default=default_scope).strip()
+    if not raw_targets:
+        return
+
+    comm_raw = Prompt.ask("Comunidad SNMP lectura (Enter='public', 'no'=omitir)", default="public").strip()
+    if comm_raw.lower() in ("no", "n", "none", "-"):
+        communities: tuple[str, ...] = ()
+    else:
+        comms = [c.strip() for c in comm_raw.split(",") if c.strip()]
+        if "public" not in comms:
+            comms.append("public")
+        communities = tuple(comms)
+
+    with console.status("[cyan]Perfilando IPs en paralelo (ARP + NetBIOS + DNS + SNMP + 22 puertos + banners)...[/cyan]"):
+        res = await profile_ips_batch(
+            raw_targets=raw_targets,
+            interface=nic.name if nic else None,
+            snmp_communities=communities,
+        )
+
+    for w in res.get("warnings") or []:
+        console.print(f"[yellow]Aviso: {w}[/yellow]")
+
+    rc = res["risk_counts"]
+    types_str = " · ".join(f"{k}: {v}" for k, v in list((res.get("type_summary") or {}).items())[:5]) or "—"
+    summary_body = (
+        f"[bold]Objetivos:[/bold] {res['total_targets']}  |  "
+        f"[bold]Activos:[/bold] [bold green]{res['alive_count']}[/bold green]  |  "
+        f"[dim]{res['duration_ms']} ms[/dim]\n"
+        f"[bold]Tipos:[/bold] {types_str}\n"
+        f"[bold red]CRITICO: {rc['CRITICO']}[/bold red]  ·  "
+        f"[red]ALTO: {rc['ALTO']}[/red]  ·  "
+        f"[yellow]MEDIO: {rc['MEDIO']}[/yellow]  ·  "
+        f"[green]OK: {rc['OK']}[/green]"
+    )
+    console.print(Panel(summary_body, title="Perfilado Masivo de IPs (360°)", border_style="cyan", box=box.ROUNDED))
+
+    if res["hosts"]:
+        tbl = Table(box=box.ROUNDED, expand=True)
+        tbl.add_column("IP / RTT", style="bold cyan", width=15, no_wrap=True)
+        tbl.add_column("Riesgo", width=7, no_wrap=True)
+        tbl.add_column("Tipo / Nombre", max_width=22, overflow="ellipsis")
+        tbl.add_column("Fabricante / MAC", max_width=22, overflow="ellipsis")
+        tbl.add_column("Puertos y detalles")
+
+        for h in res["hosts"]:
+            risk = h["risk"] if h["alive"] else "OFF"
+            rcol = _SEV_STYLE.get(risk, "green" if risk == "OK" else "dim")
+            rtt_s = f"{h['rtt_ms']}ms" if h.get("rtt_ms") is not None else ("OFF" if not h["alive"] else "—")
+            ip_cell = f"{h['ip']}\n[dim]{rtt_s}[/dim]"
+
+            type_cell = f"[bold]{h['device_type']}[/bold]" if h["alive"] else "[dim]Sin respuesta[/dim]"
+            if h.get("name"):
+                type_cell += f"\n[dim]{h['name']}[/dim]"
+
+            fab_cell = h.get("vendor") or "—"
+            if h.get("mac"):
+                fab_cell += f"\n[dim]{h['mac']}[/dim]"
+
+            p_list = ", ".join(f"{p['port']}({p['service']})" for p in (h.get("open_ports") or [])[:6])
+            if h.get("snmp_community"):
+                p_list = (p_list + ", " if p_list else "") + f"SNMP({h['snmp_community']})"
+            det_lines = [p_list or "—"]
+            if h.get("highlights"):
+                det_lines.append(f"[dim]{' · '.join(h['highlights'][:2])}[/dim]")
+            tbl.add_row(ip_cell, f"[{rcol}]{risk}[/{rcol}]", type_cell, fab_cell, "\n".join(det_lines))
+
+        console.print(tbl)
+    else:
+        console.print("[yellow]No se detectaron equipos activos en el rango indicado.[/yellow]")
+
+    for sn in res.get("hardening_snippets") or []:
+        console.print(
+            Panel(
+                f"[bold]Afectados:[/bold] {sn['targets']}\n[green]{sn['commands']}[/green]",
+                title=f"[yellow]Sugerencia de bastionado — {sn['title']}[/yellow]",
+                border_style="yellow",
+                box=box.ROUNDED,
+            )
+        )
+
+    session.results["mass_profile"] = res
+
+    # Exportación con soporte directo para Excel (.csv), Markdown (.md) y Texto (.txt)
+    exp = Prompt.ask(
+        "\n¿Exportar? [bold green]\\[c][/bold green] Excel (.csv) / [bold cyan]\\[m][/bold cyan] .md / [bold cyan]\\[t][/bold cyan] .txt / [dim]\\[Enter][/dim] Seguir",
+        default="",
+        show_default=False,
+    ).strip().lower()
+    if exp in ("c", "csv"):
+        custom = Prompt.ask("Archivo destino (Enter = automático .csv)", default="", show_default=False).strip()
+        try:
+            saved = save_mass_profile_csv(res, output_path=custom or None, prefix="inventario-ips")
+            console.print(f"[bold green]CSV para Excel guardado en:[/bold green] {saved}")
+        except Exception as exc:
+            console.print(f"[bold red]Error guardando CSV:[/bold red] {exc}")
+    elif exp in ("m", "md", "t", "txt"):
+        fmt = "txt" if exp in ("t", "txt") else "md"
+        custom = Prompt.ask(f"Archivo destino (Enter = automático .{fmt})", default="", show_default=False).strip()
+        try:
+            saved = save_report_file(session.build_payload({"mass_profile": res}), fmt=fmt, output_path=custom or None, prefix="perfilado-ips")  # type: ignore[arg-type]
+            console.print(f"[bold green]Informe guardado en:[/bold green] {saved}")
+        except Exception as exc:
+            console.print(f"[bold red]Error guardando informe:[/bold red] {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -1693,6 +1821,8 @@ async def run_interactive_cli(console: Console | None = None) -> None:
                 await _action_wifi_and_mtu(con, session)
             elif option == "15":
                 await _action_topology_map(con, session)
+            elif option == "16":
+                await _action_mass_ip_profiler(con, session)
             elif option == "s":
                 await _action_cyber_menu(con, session)
             elif option == "c":

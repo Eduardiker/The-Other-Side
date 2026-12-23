@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import datetime
+import io
 from pathlib import Path
 from typing import Any, Literal
 
@@ -378,6 +380,44 @@ def build_markdown_report(payload: dict[str, Any]) -> str:
                 )
             lines.append("")
 
+    mass = payload.get("mass_profile")
+    if isinstance(mass, dict) and mass.get("hosts") is not None:
+        rc = mass.get("risk_counts") or {}
+        lines.extend([
+            f"## Perfilado Masivo de IPs 360° (`{mass.get('scope')}`)",
+            "",
+            f"- **IPs objetivo:** {mass.get('total_targets', 0)} · **Activas:** {mass.get('alive_count', 0)} · **Tiempo:** {mass.get('duration_ms', 0)} ms",
+            f"- **Riesgo:** Críticos `{rc.get('CRITICO', 0)}` · Altos `{rc.get('ALTO', 0)}` · Medios `{rc.get('MEDIO', 0)}` · OK `{rc.get('OK', 0)}`",
+            "",
+        ])
+        mhosts = mass.get("hosts") or []
+        if mhosts:
+            lines.extend([
+                "| IP | RTT | Nombre | Tipo | MAC / Fabricante | Puertos abiertos | Detalles | Riesgo |",
+                "|---|---|---|---|---|---|---|---|",
+            ])
+            for h in mhosts:
+                rtt = f"{h['rtt_ms']} ms" if h.get("rtt_ms") is not None else ("OFF" if not h.get("alive") else "—")
+                name = (h.get("name") or "—").replace("|", "/")
+                ident = " · ".join(x for x in (h.get("mac"), h.get("vendor")) if x) or "—"
+                ident = ident.replace("|", "/")
+                ports_s = ", ".join(f"{p['port']}({p['service']})" for p in (h.get("open_ports") or [])[:8]) or "—"
+                hl = " · ".join(h.get("highlights") or []).replace("|", "/") or "—"
+                risk = h.get("risk") or ("OFFLINE" if not h.get("alive") else "OK")
+                lines.append(
+                    f"| `{h.get('ip')}` | {rtt} | {name} | {h.get('device_type') or '—'} | {ident} | {ports_s} | {hl} | **{risk}** |"
+                )
+            lines.append("")
+        for sn in mass.get("hardening_snippets") or []:
+            lines.extend([
+                f"### {sn.get('title')}",
+                f"- **Equipos afectados:** `{sn.get('targets')}`",
+                "```",
+                str(sn.get("commands") or ""),
+                "```",
+                "",
+            ])
+
     topo = payload.get("topology")
     if isinstance(topo, dict) and topo.get("mermaid"):
         lines.extend([
@@ -674,6 +714,31 @@ def build_text_report(payload: dict[str, Any]) -> str:
             )
         lines.append("")
 
+    mass = payload.get("mass_profile")
+    if isinstance(mass, dict) and mass.get("hosts") is not None:
+        rc = mass.get("risk_counts") or {}
+        lines.append(f"[PERFILADO MASIVO DE IPs 360 -> {mass.get('scope')}]")
+        lines.append(sub)
+        lines.append(
+            f"  Objetivos: {mass.get('total_targets', 0)} | Activos: {mass.get('alive_count', 0)} | "
+            f"CRIT:{rc.get('CRITICO', 0)} ALT:{rc.get('ALTO', 0)} MED:{rc.get('MEDIO', 0)} OK:{rc.get('OK', 0)}"
+        )
+        for h in mass.get("hosts") or []:
+            rtt = f"{h['rtt_ms']}ms" if h.get("rtt_ms") is not None else ("OFF" if not h.get("alive") else "-")
+            ports_s = ",".join(str(p["port"]) for p in (h.get("open_ports") or [])[:10]) or "-"
+            name_s = h.get("name") or "-"
+            vendor_s = h.get("vendor") or "-"
+            lines.append(
+                f"  {str(h.get('ip')):15s} | {str(h.get('risk') or 'OK'):7s} | {rtt:7s} | {str(h.get('device_type') or '-')[:18]:18s} | {name_s[:18]:18s} | {vendor_s[:22]:22s} | TCP:{ports_s}"
+            )
+            if h.get("highlights"):
+                lines.append(f"                  -> {' | '.join(h['highlights'])}")
+        for sn in mass.get("hardening_snippets") or []:
+            lines.append(f"  * {sn.get('title')} ({sn.get('targets')}):")
+            for cmd_line in str(sn.get("commands") or "").splitlines():
+                lines.append(f"      {cmd_line}")
+        lines.append("")
+
     topo = payload.get("topology")
     if isinstance(topo, dict) and topo.get("ascii"):
         lines.append("[MAPA DE TOPOLOGIA DE RED]")
@@ -691,6 +756,82 @@ def build_text_report(payload: dict[str, Any]) -> str:
             lines.append("")
 
     return "\n".join(lines).strip() + "\n"
+
+
+def build_mass_profile_csv(mass_profile: dict[str, Any], delimiter: str = ";") -> str:
+    """Genera un CSV compatible con Microsoft Excel (delimitador ';') con el inventario completo de IPs."""
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(
+        [
+            "IP",
+            "Estado",
+            "RTT_ms",
+            "TTL",
+            "SO_Estimado",
+            "Nombre",
+            "DNS_PTR",
+            "NetBIOS",
+            "Dominio",
+            "Tipo_Dispositivo",
+            "MAC",
+            "Fabricante",
+            "SNMP_Comunidad",
+            "SNMP_sysDescr",
+            "Puertos_Abiertos",
+            "Detalles_Banners",
+            "Riesgo",
+            "Score",
+        ]
+    )
+    for h in mass_profile.get("hosts") or []:
+        ports_str = ", ".join(f"{p['port']}/{p['service']}" for p in (h.get("open_ports") or []))
+        writer.writerow(
+            [
+                h.get("ip") or "",
+                "ONLINE" if h.get("alive") else "OFFLINE",
+                h.get("rtt_ms") if h.get("rtt_ms") is not None else "",
+                h.get("ttl") if h.get("ttl") is not None else "",
+                h.get("os_guess") or "",
+                h.get("name") or "",
+                h.get("ptr") or "",
+                h.get("netbios_name") or "",
+                h.get("netbios_domain") or "",
+                h.get("device_type") or "",
+                h.get("mac") or "",
+                h.get("vendor") or "",
+                h.get("snmp_community") or "",
+                h.get("snmp_sys_descr") or "",
+                ports_str,
+                " | ".join(h.get("highlights") or []),
+                h.get("risk") or "",
+                h.get("risk_score") if h.get("risk_score") is not None else 0,
+            ]
+        )
+    return buf.getvalue()
+
+
+def save_mass_profile_csv(
+    mass_profile: dict[str, Any],
+    output_path: str | Path | None = None,
+    prefix: str = "inventario-ips",
+) -> Path:
+    """Guarda el inventario masivo en .csv con BOM UTF-8 (abre directo en Excel con tildes intactas)."""
+    content = build_mass_profile_csv(mass_profile)
+    if output_path:
+        path = Path(output_path).expanduser()
+        if path.is_dir():
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            path = path / f"{prefix}-{stamp}.csv"
+        elif path.suffix.lower() != ".csv":
+            path = path.with_suffix(".csv")
+    else:
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        path = Path.cwd() / f"{prefix}-{stamp}.csv"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8-sig")
+    return path.resolve()
 
 
 def save_report_file(

@@ -38,7 +38,7 @@ jobs:
       - name: Smoke-test TheOtherSide.exe on Windows
         shell: pwsh
         run: |
-          $inputText = "3?`n14?`n15?`ns?`n4`n00:1A:1E:44:21:0A`nn`n`n0`n"
+          $inputText = "3?`n14?`n15?`n16?`ns?`n4`n00:1A:1E:44:21:0A`nn`n`n0`n"
           $out = $inputText | .\dist\TheOtherSide.exe
           $joined = $out -join "`n"
           Write-Host $joined
@@ -46,6 +46,7 @@ jobs:
           if ($joined -notmatch "Npcap") { throw "No mostro ayuda contextual 3?" }
           if ($joined -notmatch "Path-MTU") { throw "No mostro ayuda contextual 14?" }
           if ($joined -notmatch "Mermaid") { throw "No mostro ayuda contextual 15?" }
+          if ($joined -notmatch "NetBIOS") { throw "No mostro ayuda contextual 16?" }
           if ($joined -notmatch "SNMP") { throw "No mostro ayuda contextual s?" }
           if ($joined -notmatch "Aruba") { throw "No resolvio el OUI integrado de Aruba" }
 
@@ -81,12 +82,13 @@ jobs:
 
       - name: Smoke-test Linux binary
         run: |
-          OUT=$(printf "3?\n14?\n15?\ns?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
+          OUT=$(printf "3?\n14?\n15?\n16?\ns?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
           echo "$OUT"
           echo "$OUT" | grep -qi "THE OTHER SIDE"
           echo "$OUT" | grep -qi "Npcap"
           echo "$OUT" | grep -qi "Path-MTU"
           echo "$OUT" | grep -qi "Mermaid"
+          echo "$OUT" | grep -qi "NetBIOS"
           echo "$OUT" | grep -qi "SNMP"
           echo "$OUT" | grep -qi "Aruba"
 
@@ -128,21 +130,20 @@ jobs:
           - **`TheOtherSide-windows-x64.exe`** — Portable para Windows (CMD / PowerShell). Doble clic o CMD (*Ejecutar como Administrador* para LLDP/CDP; puedes descargar Npcap desde el menú `[D]`).
           - **`TheOtherSide-linux-x64`** — Binario portable para Linux (`chmod +x TheOtherSide-linux-x64 && sudo ./TheOtherSide-linux-x64` para LLDP/CDP y test TDR con `ethtool`).
 
-          ### Novedades destacadas en v0.5
-          - **`[14]` Analizador Wi-Fi y Descubrimiento Path-MTU** (ayuda `14?`):
-            - **Wi-Fi nativo** (`netsh` en Windows / `nmcli` en Linux, sin dependencias extra): lista SSIDs/BSSIDs con fabricante OUI, señal dBm/%, alertas de redes abiertas/WEP/TKIP, saturación de canales 2.4/5 GHz y recomendación del canal 2.4 GHz más limpio (`1`, `6` u `11`).
-            - **Path-MTU Discovery** por búsqueda binaria ICMP con bit DF (`1500` estándar o `9000` Jumbo): detecta PPPoE (`1492`), túneles VPN IPSec/WireGuard y calcula el `TCP MSS` recomendado para evitar cortes en HTTPS/RDP.
-          - **`[15]` Mapa de Topología (ASCII + Mermaid)** (ayuda `15?`):
-            - Sintetiza en un plano visual todos los datos de la sesión (NIC local, switch LLDP/CDP con puerto/VLAN, saltos SNMP L2, Gateway, Traceroute L3, vecinos ARP, Wi-Fi conectado, Path-MTU y badges de riesgo de `[S] Ciber`).
-            - Se muestra en **ASCII** en terminal/`.txt` y se incrusta automáticamente como diagrama **Mermaid (`flowchart LR`)** en los informes `.md`.
+          ### Novedades destacadas en v0.6
+          - **`[16]` Perfilador Masivo de IPs (360°)** (ayuda `16?`):
+            - Acepta una **subred (`/24`)**, un **rango (`192.168.202.1-50`)**, **IPs pegadas** desde logs/Excel o un **archivo `.txt`/`.csv`**.
+            - Saca en paralelo toda la información posible de cada IP en pocos segundos: **RTT / TTL (SO)**, **MAC + fabricante OUI**, **DNS PTR**, **Nombre y Dominio NetBIOS (UDP/137)**, **SNMP `sysName` / `sysDescr`**, **22 puertos clave** con banners/títulos HTTP/TLS, **clasificación automática** (`Router/SW MikroTik`, `Switch / Red`, `Servidor Windows`, `Impresora`, `Cámara IP`, `Equipo AV`...), **riesgo** y **sugerencias automáticas de bastionado** (ej. comandos RouterOS).
+            - **Exportación directa a Excel (`.csv` UTF-8 con `;`)**, `.md` o `.txt`, y sincronización automática con el **Mapa de Topología `[15]`**.
+          - **Mejoras de interfaz**: ordenación numérica real de IPs (`.1, .9, .18, .111`) y truncado limpio con elipsis en la columna `Fabricante` de `[S] -> 2`.
 
           ### Herramientas incluidas en el menú compacto (ayuda con `?` o `<opción>?`)
           - `[1]` Auto-Test 1-Clic · `[2]` Enlace y Cable TDR · `[3]` LLDP / CDP (Switch) · `[4]` Consulta MAC / OUI
           - `[5]` Red local (ARP) · `[6]` Ping y Multi-Ping · `[7]` Traceroute / MTR · `[8]` Saltos L2 (SNMP)
           - `[9]` Puertos Switch (SNMP) · `[10]` Escáner Puertos TCP · `[11]` DNS y Calc. Subredes (CIDR/Wildcard)
           - `[12]` HTTP / SSL (caducidad cert) y Wake-on-LAN · `[13]` Monitor Cable / Flaps
-          - `[14]` Wi-Fi y Path-MTU · `[15]` Mapa de Topología · `[S]` Ciber / Auditoría defensiva
-          - `[C]` Cambiar NIC · `[D]` Complementos y Descargas (IEEE OUI, IANA, Npcap, updates) · `[E]` Exportar `.md`/`.txt`
+          - `[14]` Wi-Fi y Path-MTU · `[15]` Mapa de Topología (ASCII/Mermaid) · `[16]` Perfilar IPs (Masivo 360° + Excel)
+          - `[S]` Ciber / Auditoría defensiva · `[C]` NIC · `[D]` Complementos · `[E]` Exportar `.md`/`.txt`
           EOF
           )
 

@@ -56,6 +56,12 @@ def build_topology_model(
             ip = h.get("resolved_ip") or h.get("target")
             if ip and h.get("overall_risk") not in (None, "LIMPIO", "INFO", "ERROR"):
                 risk_by_ip[str(ip)] = str(h["overall_risk"])
+    mass_prof = payload.get("mass_profile")
+    if isinstance(mass_prof, dict):
+        for h in mass_prof.get("hosts") or []:
+            ip = h.get("ip")
+            if ip and h.get("risk") not in (None, "OK", "LIMPIO", "INFO", "ERROR"):
+                risk_by_ip.setdefault(str(ip), str(h["risk"]))
 
     # 1. Vecinos directos LLDP / CDP
     direct_switches: list[dict[str, Any]] = []
@@ -80,6 +86,7 @@ def build_topology_model(
     gw_mac = autotest.get("gateway_mac")
     gw_vendor = autotest.get("gateway_vendor")
     arp_hosts: list[dict[str, Any]] = []
+    seen_lan_ips: set[str] = set()
     for entry in payload.get("arp_entries") or []:
         if not isinstance(entry, dict) or not entry.get("ip"):
             continue
@@ -88,14 +95,31 @@ def build_topology_model(
             gw_mac = gw_mac or entry.get("mac")
             gw_vendor = gw_vendor or entry.get("vendor")
             continue
+        ip_s = str(entry["ip"])
+        seen_lan_ips.add(ip_s)
         arp_hosts.append(
             {
-                "ip": str(entry["ip"]),
+                "ip": ip_s,
                 "mac": entry.get("mac") or "",
                 "vendor": entry.get("vendor") or "Desconocido",
-                "risk": risk_by_ip.get(str(entry["ip"])),
+                "risk": risk_by_ip.get(ip_s),
             }
         )
+
+    if isinstance(mass_prof, dict):
+        for h in mass_prof.get("hosts") or []:
+            ip_s = str(h.get("ip") or "")
+            if not ip_s or not h.get("alive") or ip_s in seen_lan_ips or ip_s == gw_ip:
+                continue
+            seen_lan_ips.add(ip_s)
+            arp_hosts.append(
+                {
+                    "ip": ip_s,
+                    "mac": h.get("mac") or "",
+                    "vendor": h.get("vendor") or h.get("device_type") or "Host LAN",
+                    "risk": risk_by_ip.get(ip_s),
+                }
+            )
 
     gateway = (
         {

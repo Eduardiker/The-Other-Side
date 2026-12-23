@@ -390,9 +390,17 @@ async def audit_lan_exposure(
             res["vendor"] = vendor
             return res
 
+    def _ip_sort_key(ip_val: str | None) -> tuple[int, str]:
+        try:
+            return (int(ipaddress.IPv4Address(ip_val or "")), "")
+        except ValueError:
+            return (2**32, ip_val or "")
+
     audited = await asyncio.gather(*[_audit_one(ip) for ip in targets])
     exposed_hosts = [h for h in audited if h is not None]
-    exposed_hosts.sort(key=lambda h: (SEVERITY_ORDER.get(h["overall_risk"], 9), -h["risk_score"], h["resolved_ip"] or ""))
+    exposed_hosts.sort(
+        key=lambda h: (SEVERITY_ORDER.get(h["overall_risk"], 9), -h["risk_score"], _ip_sort_key(h.get("resolved_ip")))
+    )
 
     total_counts = {
         sev: sum(h["counts"].get(sev, 0) for h in exposed_hosts)
