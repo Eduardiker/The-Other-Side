@@ -167,7 +167,7 @@ HELP_DOCS: dict[str, dict[str, str]] = {
     "15": {
         "title": "Mapa de Topología",
         "short": "Dibuja el mapa de red en ASCII y genera diagrama Mermaid para informes .md.",
-        "detail": "Combina automáticamente todos los hallazgos de la sesión (NIC local, switch LLDP/CDP con puerto/VLAN, saltos SNMP L2, Gateway, ruta Traceroute L3, vecinos ARP, Wi-Fi conectado y alertas de [S] Ciber) en un árbol ASCII para terminal/.txt y un diagrama `mermaid` listo para GitHub, Obsidian o documentación en .md.",
+        "detail": "Combina automáticamente todos los hallazgos de la sesión (NIC local, switch LLDP/CDP con puerto/VLAN, saltos SNMP L2, Gateway, ruta Traceroute L3, vecinos ARP, Wi-Fi conectado y alertas de [S] Ciber) en un árbol ASCII para terminal/.txt y un diagrama Mermaid listo para GitHub, Obsidian o documentación en .md.",
         "req": "Sin requisitos especiales (si no has ejecutado pruebas aún, ofrece un barrido ARP rápido).",
         "tip": "Ejecuta primero [1], [3] o [5] y luego [15] para sacar un plano listo para adjuntar al ticket.",
     },

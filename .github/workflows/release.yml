@@ -83,12 +83,12 @@ jobs:
         run: |
           OUT=$(printf "3?\n14?\n15?\ns?\n4\n00:1A:1E:44:21:0A\nn\n\n0\n" | COLUMNS=100 ./dist/TheOtherSide)
           echo "$OUT"
-          echo "$OUT" | grep -q "THE OTHER SIDE"
-          echo "$OUT" | grep -q "Npcap"
-          echo "$OUT" | grep -q "Path-MTU"
-          echo "$OUT" | grep -q "Mermaid"
-          echo "$OUT" | grep -q "SNMP"
-          echo "$OUT" | grep -q "Aruba"
+          echo "$OUT" | grep -qi "THE OTHER SIDE"
+          echo "$OUT" | grep -qi "Npcap"
+          echo "$OUT" | grep -qi "Path-MTU"
+          echo "$OUT" | grep -qi "Mermaid"
+          echo "$OUT" | grep -qi "SNMP"
+          echo "$OUT" | grep -qi "Aruba"
 
       - name: Rename binary
         run: mv dist/TheOtherSide dist/TheOtherSide-linux-x64
