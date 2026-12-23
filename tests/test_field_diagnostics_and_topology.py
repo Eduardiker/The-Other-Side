@@ -268,3 +268,42 @@ def test_cli_14_and_15_help_and_topology_flow() -> None:
     assert "Wi-Fi y Path-MTU" in proc.stdout
     assert "Mapa de Topología" in proc.stdout
     assert "Mapa de Topología de Red (ASCII)" in proc.stdout
+
+
+def test_topology_47_hosts_no_truncation_and_space_pager(monkeypatch: pytest.MonkeyPatch) -> None:
+    from io import StringIO
+    from rich.console import Console
+    from the_other_side import cli as cli_mod
+
+    arp_list = [
+        {
+            "ip": f"192.168.202.{i}",
+            "mac": f"00:11:22:33:44:{i:02X}",
+            "vendor": "Routerboard.com (MikroTik)" if i % 2 == 0 else "Desconocido (LAA / privada)",
+            "is_gateway": i == 1,
+        }
+        for i in range(1, 49)
+    ]
+    payload: dict[str, Any] = {
+        "hostname": "LEN-Iker",
+        "interface": "Wi-Fi",
+        "arp_entries": arp_list,
+    }
+    model = build_topology_model(payload, nic_meta={"name": "Wi-Fi", "ipv4": "192.168.202.36", "speed_mbps": 52})
+    assert len(model["arp_hosts"]) == 47
+    ascii_full = render_topology_ascii(model)
+    assert "192.168.202.48" in ascii_full
+    assert "Routerboard.com (MikroTik)" in ascii_full
+    assert "Desconocido (LAA / privada)" in ascii_full
+    assert "... y 35 equipos más" not in ascii_full
+
+    # Simular pulsaciones: Espacio (siguiente página), Enter (+1 línea), 'a' (mostrar todo)
+    keys = iter([" ", "\n", "a"])
+    monkeypatch.setattr(cli_mod, "_read_pager_key", lambda: next(keys, "q"))
+    buf = StringIO()
+    con = Console(file=buf, width=80, force_terminal=False)
+    cli_mod._print_paginated_ascii(con, ascii_full, title="Mapa de Topología de Red (ASCII)", page_size=16)
+    rendered = buf.getvalue()
+    assert "[Espacio] +página" in rendered
+    assert "192.168.202.9" in rendered
+    assert "192.168.202.48" in rendered

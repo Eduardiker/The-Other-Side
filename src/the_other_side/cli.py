@@ -7,6 +7,7 @@ import datetime
 import platform
 import re
 import socket
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -1592,6 +1593,107 @@ async def _action_wifi_and_mtu(console: Console, session: TerminalSession) -> No
     _offer_export(console, session, {"path_mtu": res}, prefix=f"path-mtu-{sanitize_target(target)}")
 
 
+def _read_pager_key() -> str:
+    """Lee una única tecla sin pulsar Enter en TTY (Windows msvcrt / Linux termios); fallback seguro en pipe."""
+    try:
+        if not sys.stdin.isatty():
+            line = sys.stdin.readline()
+            if line == "":
+                return "q"
+            if line.startswith(" "):
+                return " "
+            ch = line.strip().lower()[:1]
+            return ch if ch else "\n"
+
+        if platform.system().lower() == "windows":
+            import msvcrt
+
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                msvcrt.getwch()  # descartar segunda tecla de flechas/especiales
+                return " "
+            return ch
+
+        import termios
+        import tty
+
+        fd = sys.stdin.fileno()
+        old_settings = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            return sys.stdin.read(1)
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    except Exception:
+        return "a"
+
+
+def _print_paginated_ascii(
+    console: Console,
+    text: str,
+    title: str,
+    subtitle: str = "",
+    page_size: int = 16,
+) -> None:
+    """Muestra texto ASCII en un Panel si es corto, o paginado estilo Cisco (Espacio = más) si es largo."""
+    lines = text.splitlines()
+    if len(lines) <= page_size:
+        console.print(
+            Panel(
+                Text(text),
+                title=f"[bold cyan]{title}[/bold cyan]",
+                subtitle=f"[dim]{subtitle}[/dim]" if subtitle else None,
+                border_style="cyan",
+                box=box.ROUNDED,
+            )
+        )
+        return
+
+    console.rule(f"[bold cyan]{title} ({len(lines)} líneas)[/bold cyan]", style="cyan")
+    is_tty = sys.stdin.isatty() and sys.stdout.isatty()
+    idx = 0
+    step = page_size
+    total = len(lines)
+
+    while idx < total:
+        end = min(total, idx + step)
+        for ln in lines[idx:end]:
+            console.print(Text(ln))
+        idx = end
+        if idx >= total:
+            break
+
+        remaining = total - idx
+        prompt_plain = f"-- Quedan {remaining} líneas: [Espacio] +página | [Enter] +1 | [a] Todo | [q] Seguir --"
+        if is_tty:
+            console.print(Text(prompt_plain, style="bold yellow"), end="")
+            sys.stdout.flush()
+        else:
+            console.print(Text(prompt_plain, style="bold yellow"))
+
+        key = _read_pager_key()
+        if is_tty:
+            sys.stdout.write("\r" + (" " * (len(prompt_plain) + 2)) + "\r")
+            sys.stdout.flush()
+
+        kl = key.lower()
+        if kl in ("q", "\x03", "\x1b"):
+            console.print(f"[dim](... {remaining} líneas omitidas en pantalla; al exportar se guardan todas)[/dim]")
+            break
+        elif kl == "a":
+            step = total
+        elif key in ("\r", "\n"):
+            step = 1
+        else:
+            # Espacio (u otra tecla) avanza una página completa
+            step = page_size
+
+    if subtitle:
+        console.rule(f"[dim]{subtitle}[/dim]", style="cyan")
+    else:
+        console.rule(style="cyan")
+
+
 async def _action_topology_map(console: Console, session: TerminalSession) -> None:
     """Genera el mapa de topología de la sesión en ASCII (terminal/.txt) y Mermaid (.md)."""
     nic = _get_active_nic(session)
@@ -1626,14 +1728,12 @@ async def _action_topology_map(console: Console, session: TerminalSession) -> No
     ascii_map = render_topology_ascii(model)
     mermaid_map = render_topology_mermaid(model)
 
-    console.print(
-        Panel(
-            Text(ascii_map),
-            title="[bold cyan]Mapa de Topología de Red (ASCII)[/bold cyan]",
-            subtitle="[dim]Al exportar a .md incluye el diagrama Mermaid interactivo[/dim]",
-            border_style="cyan",
-            box=box.ROUNDED,
-        )
+    _print_paginated_ascii(
+        console=console,
+        text=ascii_map,
+        title="Mapa de Topología de Red (ASCII)",
+        subtitle="Al exportar a .md incluye el diagrama Mermaid interactivo",
+        page_size=16,
     )
 
     show_mmd = Prompt.ask("¿Ver también el código Mermaid en pantalla? (s/n)", default="n").strip().lower()

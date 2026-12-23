@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any
 
@@ -195,6 +196,14 @@ def build_topology_model(
     # 6. Path-MTU (si se ejecutó)
     mtu_info = payload.get("path_mtu") if isinstance(payload.get("path_mtu"), dict) else None
 
+    def _ip_sort_key(ip_val: str) -> tuple[int, str]:
+        try:
+            return (int(ipaddress.IPv4Address(ip_val)), "")
+        except ValueError:
+            return (2**32, ip_val)
+
+    arp_hosts.sort(key=lambda h: _ip_sort_key(h["ip"]))
+
     return {
         "local": {
             "hostname": hostname,
@@ -210,8 +219,8 @@ def build_topology_model(
         "snmp_target": snmp_target,
         "l3_target": l3_target,
         "l3_hops": l3_hops,
-        "arp_hosts": arp_hosts[:12],
-        "arp_total_extra": max(0, len(arp_hosts) - 12),
+        "arp_hosts": arp_hosts,
+        "arp_total_extra": 0,
         "path_mtu": (
             {"target": mtu_info.get("target"), "mtu": mtu_info.get("path_mtu")}
             if mtu_info and mtu_info.get("path_mtu")
@@ -221,7 +230,14 @@ def build_topology_model(
     }
 
 
-def render_topology_ascii(model: dict[str, Any]) -> str:
+def _clean_vendor_ascii(vendor: str | None, max_len: int = 36) -> str:
+    txt = (vendor or "Desconocido").strip()
+    if len(txt) <= max_len:
+        return txt
+    return txt[: max_len - 1].rstrip() + "…"
+
+
+def render_topology_ascii(model: dict[str, Any], max_lan_hosts: int | None = None) -> str:
     """Renderiza el mapa de topología en ASCII limpio (<=78 cols) para terminal y .txt."""
     loc = model["local"]
     spd = _format_speed_short(loc.get("speed_mbps"))
@@ -290,15 +306,18 @@ def render_topology_ascii(model: dict[str, Any]) -> str:
             l3_sub.append(f"Path-MTU -> {pm['target']}: {pm['mtu']} bytes")
         branches.append((gw_label, l3_sub))
 
-    # Rama 4: Equipos descubiertos en LAN (ARP)
-    if model["arp_hosts"]:
+    # Rama 4: Equipos descubiertos en LAN (ARP / Perfilador)
+    all_arp = model["arp_hosts"]
+    if all_arp:
+        shown_arp = all_arp[:max_lan_hosts] if max_lan_hosts is not None else all_arp
+        extra_cnt = max(0, len(all_arp) - len(shown_arp)) + int(model.get("arp_total_extra") or 0)
         arp_sub: list[str] = []
-        for a in model["arp_hosts"]:
+        for a in shown_arp:
             badge = f" [!{a['risk']}]" if a.get("risk") else ""
-            arp_sub.append(f"{a['ip']:15s}  {a['vendor'][:24]}{badge}")
-        if model.get("arp_total_extra"):
-            arp_sub.append(f"... y {model['arp_total_extra']} equipos más en el segmento")
-        branches.append((f"Segmento LAN (ARP: {len(model['arp_hosts']) + model.get('arp_total_extra', 0)} hosts)", arp_sub))
+            arp_sub.append(f"{a['ip']:15s}  {_clean_vendor_ascii(a.get('vendor'))}{badge}")
+        if extra_cnt > 0:
+            arp_sub.append(f"... y {extra_cnt} equipos más en el segmento")
+        branches.append((f"Segmento LAN (ARP: {len(all_arp) + int(model.get('arp_total_extra') or 0)} hosts)", arp_sub))
 
     if not branches:
         lines.append("  └─ (Sin vecinos aún: ejecuta Auto-Test [1], LLDP [3], ARP [5] o Traceroute [7])")
